@@ -1,0 +1,90 @@
+{
+  "profile_id": "zootecnia_controle_semanal_v1",
+  "domain": "Zootecnia - Avicultura",
+  "document_title": "Ficha de controle semanal",
+  "layout": {
+    "multi_block": true,
+    "row_mode": "dynamic",
+    "expected_rows_per_block":  null,
+    "block_anchor_header": "GAIOLA",
+    "footer_anchors": ["OBS", "OBSERVAÇÕES"],
+    "peripheral_metadata": [
+      {
+        "field": "data_coleta",
+        "search_zones": ["top_header", "left_margin_vertical"],
+        "regex": "^\\d{2}/\\d{2}/\\d{2,4}$",
+        "propagate_to_rows": true
+      },
+      {
+        "field": "grupo",
+        "search_zones": ["document_title_area"],
+        "regex": "\\d+",
+        "propagate_to_rows": true
+      }
+    ]
+  },
+  "columns": [
+    {
+      "canonical_name": "GAIOLA",
+      "aliases": ["GAIOLA", "Gaiola"],
+      "data_type": "integer",
+      "extractor": "ppocr_onnx",
+      "required": true
+    },
+    {
+      "canonical_name": "N_AVES",
+      "aliases": ["Nº AVES", "N° AVES", "N aves"],
+      "data_type": "integer",
+      "extractor": "ppocr_onnx",
+      "required": true
+    },
+    {
+      "canonical_name": "OVOS_INT",
+      "aliases": ["OV INT", "OVOS INT", "ovos inteiros"],
+      "data_type": "tally_square_sum",
+      "extractor": "vlm_tally",
+      "tally_rules": {
+        "stroke_values": { "1_side": 1, "2_sides": 2, "3_sides": 3, "closed_square": 4, "square_with_diagonal": 5 },
+        "sum_horizontal_subgroups": true,
+        "flag_if_subgroups_gte": 3
+      },
+      "empty_default": 0
+    },
+    {
+      "canonical_name": "OVOS_QUEB",
+      "aliases": ["OV QUEB", "OVOS QUEB", "ovos quebrados"],
+      "data_type": "tally_square_sum",
+      "extractor": "vlm_tally",
+      "tally_rules": {
+        "stroke_values": { "1_side": 1, "2_sides": 2, "3_sides": 3, "closed_square": 4, "square_with_diagonal": 5 },
+        "sum_horizontal_subgroups": true
+      },
+      "empty_default": 0
+    },
+    {
+      "canonical_name": "AVES_MORTAS",
+      "aliases": ["Nº aves mortas", "Nº AVES MORTAS"],
+      "data_type": "integer",
+      "extractor": "ppocr_onnx",
+      "empty_default": 0
+    }
+  ],
+  "validation_rules": [
+    {
+      "rule_id": "acumulo_coleta_ovos",
+      "expression": "(OVOS_INT + OVOS_QUEB) > N_AVES",
+      "severity": "warning",
+      "auto_correct": false,
+      "message": "Total de ovos excede o nº de aves (possível soma de turnos ou dia anterior não contado)."
+    },
+    {
+      "rule_id": "multiplos_subgrupos_risco",
+      "expression": "OVOS_INT_subgroups >= 3",
+      "severity": "warning",
+      "auto_correct": false,
+      "message": "3 ou mais colunas de riscos detectadas (verificar acúmulo de dias)."
+    }
+  ],
+  "confidence_threshold": 0.85,
+  "export_mode": "layout_papel"
+}

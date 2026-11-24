@@ -1,0 +1,437 @@
+# Histórico de Auditoria do Projeto — TCC / CSBC 2027
+**Projeto:** `tcc-idp-neurosimbolico`  
+**Área:** Inteligência Artificial e Ciência de Dados (Processamento Inteligente de Documentos)  
+**Instituição:** UFOPA  
+**Alvo de Publicação:** CSBC 2027 (Manaus - Agosto/2027)  
+
+---
+
+## Estrutura de Diretórios Congelada (Referência Oficial)
+
+```text
+tcc-idp-neurosimbolico/
+├── backend/
+│   ├── app/
+│   │   ├── main.py                  # API FastAPI (endpoints de upload, perfis e exportação CSV)
+│   │   ├── schemas.py               # Modelos Pydantic (estrutura tipada e scores de confiança)
+│   │   ├── pipeline/
+│   │   │   ├── vision_grid.py       # OpenCV + PP-StructureV3 (alinhamento, sub-tabelas, células vazias e margens)
+│   │   │   ├── extractors.py        # Roteador: PP-OCRv6 (ONNX local) vs. VLM (contagem de riscos)
+│   │   │   ├── symbolic_filter.py   # Camada clássica: Regex, Jaro-Winkler, TF-IDF e Regras JSON (sem auto-correção)
+│   │   │   ├── jev_decider.py       # Integração TypeSafe Jev (decisão estruturada + probabilidades calibradas)
+│   │   │   └── csv_exporter.py      # Exportação determinística para CSV compatível com Excel
+│   ├── profiles/
+│   │   └── zootecnia_controle_semanal.json  # Perfil JSON #01 (alvo do MVP 1)
+│   ├── tests/
+│   │   └── evaluate_metrics.py      # Cálculo de CER (jiwer), TEC, Precisão, Revocação e F1-Score para o artigo
+│   ├── requirements.txt
+│   └── Dockerfile                   # Imagem leve (Python slim + ONNX Runtime, < 512MB RAM)
+├── frontend/
+│   ├── src/
+│   │   ├── components/
+│   │   │   ├── ProfileSelector.jsx  # Seletor de Perfil JSON (Dropdown)
+│   │   │   ├── ImageUpload.jsx      # Upload / visualização da ficha com zoom
+│   │   │   └── AuditTable.jsx       # Grade Human-in-the-Loop (destaca alertas e baixa confiança)
+│   │   ├── styles/
+│   │   │   └── main.css             # CSS puro modularizado e limpo
+│   │   ├── App.jsx
+│   │   └── main.jsx
+│   └── package.json
+└── docker-compose.yml
+```
+
+---
+
+## Registros Cronológicos de Auditoria
+
+### Log #01
+* **Data:** 19/11/2026
+* **Dia da semana:** Quinta-feira
+* **Hora:** 12h49
+* **Status:** Inicialização da orientação
+* **Acrescentado:**
+  * Definição do escopo de orientação na área de Inteligência Artificial e Dados.
+  * Estabelecimento das 5 diretrizes de trabalho (fidelidade estrita ao conteúdo trazido pelo aluno, direcionamento de ferramentas/produtos, tomada de decisão baseada em perguntas objetivas, manutenção de auditoria cronológica e uso de exemplos apenas como referência para validação de pesquisa).
+  * Envio das 4 perguntas iniciais de diagnóstico (Problema, Dados, Entregável e Restrições).
+* **Modificado:** Nenhum item.
+* **Deletado / Descartado:** Nenhum item.
+
+---
+
+### Log #02
+* **Data:** 19/11/2026
+* **Dia da semana:** Quinta-feira
+* **Hora:** 13h47
+* **Status:** Diagnóstico inicial concluído; definição de escopo preliminar e arquitetura de baixo custo
+* **Acrescentado:**
+  * **Problema definido:** Digitalização e estruturação de documentos físicos manuscritos (tabelas numéricas e formulários) que hoje são transcritos manualmente para planilhas.
+  * **Fonte de dados definida:** Dados reais do laboratório de Zootecnia da UFOPA (pesquisas com codornas — tabelas numéricas com inteiros/decimais de mestrando e graduandos, além de possibilidade futura de formulários qualitativos).
+  * **Produto definido:** Aplicação Web em nuvem (custo zero / tier gratuito) com interface simples para upload, conferência e exportação em **CSV** compatível com Excel.
+  * **Meta acadêmica:** Desenvolvimento de protótipo funcional no próximo semestre para submissão de artigo científico em evento da **SBC (Sociedade Brasileira de Computação)** em coorientação com o Prof. Sandro.
+  * **Parecer do orientador:** Recomendação de priorizar inicialmente os dados tabulares numéricos das codornas para viabilizar métricas objetivas (acurácia de extração e ganho de tempo) dentro do prazo de um semestre, deixando formulários qualitativos como segunda etapa ou extensão.
+* **Modificado:** Nenhum item.
+* **Deletado / Descartado:** Nenhum item.
+
+---
+
+### Log #03
+* **Data:** 19/11/2026
+* **Dia da semana:** Quinta-feira
+* **Hora:** 17h11
+* **Status:** Definição da stack tecnológica, arquitetura de validação e meta de publicação (CSBC 2027)
+* **Acrescentado:**
+  * **Stack definida:** Frontend em **React + Vite**; Backend em **Python** conteinerizado com **Docker**.
+  * **Proposta de pipeline trazida pelo aluno:** `Imagem -> OCR -> Modelo JEV (System one model) -> LLM -> CSV`.
+  * **Estrutura física dos documentos detalhada:** Tabelas padronizadas com colunas nomeadas e linhas numeradas, preenchidas majoritariamente à mão (cursiva) com inteiros e decimais, além de metadados opcionais ("informações especiais" como data e descrição de experimento).
+  * **Alvo de publicação definido:** **CSBC (Congresso da Sociedade Brasileira de Computação)** em Manaus (agosto de 2027), com abertura para eventos anteriores da SBC caso surjam oportunidades.
+  * **Critérios de sucesso definidos pelos stakeholders:** Redução drástica do volume de papel acumulado (demanda da professora) e precisão próxima a 100% com confiabilidade para evitar conferência manual exaustiva (demanda do mestrando).
+  * **Parecer e decisões do orientador:**
+    * Manter o container Docker leve para compatibilidade com tiers gratuitos de nuvem.
+    * Adoção do fluxo *Human-in-the-Loop* focado apenas em células de baixa confiança/fora de faixa para atender à exigência de confiabilidade do mestrando.
+    * Uso do fluxo atual do mestrando (manual + ChatGPT) como *baseline* comparativo para o artigo.
+    * Solicitação de fundamentação/referência sobre o modelo "JEV" antes de fixá-lo na arquitetura.
+* **Modificado:** Escopo técnico refinado de "aplicação web genérica" para arquitetura específica React/Vite + Python/Docker com validação orientada a domínio.
+* **Deletado / Descartado:** Nenhum item.
+
+---
+
+### Log #04
+* **Data:** 19/11/2026
+* **Dia da semana:** Quinta-feira
+* **Hora:** 17h44
+* **Status:** Análise crítica do modelo Jev (TypeSafe AI) e engenharia reversa do esquema real de dados da Zootecnia
+* **Acrescentado:**
+  * **Parecer sobre o Jev (`typesafe.ai`):** Validado como motor de decisão estruturada e calibração de confiança (*RLCD*), mas identificado que **não processa imagens** (exige OCR/VLM prévio) e **não gera texto livre**.
+  * **Análise da planilha real (`DADOS QUALIDADE - Ana Cláudia.xlsx`):** Mapeadas as 11 colunas brutas de entrada manual (`Gaiola/ID`, `trata`, `Peso Ovo`, `GE`, `Pes Gem`, `Pes Cas`, `Esp 1..3`, `Alt Alb`, `cor gem`, `Alt gema`) e as 6 colunas derivadas por fórmulas no Excel (`Pes Alb`, `Média Espes`, `% Gema`, `% Casca`, `% Alb`, `Unid Haugh`).
+  * **Mecanismo de validação cruzada:** Definido o uso das restrições físicas/matemáticas entre `Peso Ovo`, `Pes Gem` e `Pes Cas` como camada determinística de detecção de erros de OCR antes da revisão humana.
+* **Modificado:**
+  * **Arquitetura do pipeline:** Ajustada de `OCR -> Jev -> LLM -> CSV` para `OCR/VLM -> Camada Semântica (Jev + Regras de Domínio Python) -> Human-in-the-Loop -> Exportação Determinística CSV (Python)`, removendo a LLM final para evitar alucinações e latência desnecessária.
+* **Deletado / Descartado:** Uso de LLM generativa na etapa final de formatação do CSV.
+
+---
+
+### Log #05
+* **Data:** 19/11/2026
+* **Dia da semana:** Quinta-feira
+* **Hora:** 18h14
+* **Status:** Análise de imagem real da ficha de campo (`exemplo_table_cordonas.jpeg`) e redefinição da etapa de visão computacional
+* **Acrescentado:**
+  * **Evidência visual analisada (`exemplo_table_cordonas.jpeg`):** Ficha impressa intitulada *"FICHA DO CONTROLE DIÁRIO DO MANEJO DAS CODORNAS"*, contendo metadados superiores (`DATA: 30/01/26`), 33 linhas numeradas (`GAIOLA 01` a `33`), colunas (`Nº AVES`, `OVOS INT`, `OVOS QUEB`, `Nº AVES MORTAS`) e campo inferior (`OBS:`).
+  * **Descoberta crítica de domínio:** O preenchimento de contagem de ovos utiliza **notação gráfica acumulativa em formato de quadrado** (1 traço = 1 ovo, até 4 traços formando um quadrado fechado `□` = 4 ovos) em vez de algarismos arábicos.
+  * **Nova regra preliminar de validação biológica:** Restrição `OVOS INT + OVOS QUEB <= Nº AVES` por gaiola para detecção automática de anomalias de leitura.
+  * **Etapa de Visão Computacional (OpenCV):** Adicionada etapa determinística de correção de perspectiva, recorte de células pela grade e detecção de células vazias por densidade de pixels antes da chamada aos modelos de IA.
+* **Modificado:**
+  * **Camada de extração visual:** Substituição da ideia de "OCR tradicional puro" por uma abordagem híbrida **OpenCV (segmentação de grade e detecção de vazios) + VLM (leitura de dígitos manuscritos e contagem de riscos/quadrados)**, mantendo o **Jev** na camada de decisão semântica estruturada e calibração de confiança.
+* **Deletado / Descartado:** Uso exclusivo de OCR convencional (Tesseract/EasyOCR) como único extrator visual, devido à incapacidade de interpretar marcas de contagem em quadrado e células vazias.
+
+---
+
+### Log #06
+* **Data:** 19/11/2026
+* **Dia da semana:** Quinta-feira
+* **Hora:** 18h25
+* **Status:** Consultoria metodológica sobre algoritmos clássicos/simbólicos para semântica e eficiência do pipeline
+* **Acrescentado:**
+  * **Fundamentação Neuro-Simbólica:** Incorporação de algoritmos clássicos determinísticos ao pipeline sequencial para aumentar eficiência, reduzir chamadas de IA e fortalecer a contribuição científica para o CSBC 2027:
+    1. *Distância de Edição (Levenshtein / Jaro-Winkler)* para alinhamento aproximado de cabeçalhos e códigos de tratamento.
+    2. *Autômatos Finitos / Regex* para validação sintática estrita de datas, identificadores de gaiola e números decimais.
+    3. *Dicionário Ontológico / Tabela de Sinônimos* para normalização semântica de abreviações entre fichas e planilhas (ex.: `Peso Ovo` ↔ `Pov`).
+    4. *Regras de Produção Determinísticas (Forward Chaining)* para validação biológica/física antes da inferência probabilística.
+* **Modificado:**
+  * **Fluxo sequencial refinado:** Inserida a camada simbólica determinística entre a extração visual (VLM) e a decisão calibrada (Jev), evitando acionamento desnecessário de modelos neurais em dados já validados matematicamente.
+* **Deletado / Descartado:** Nenhum item.
+
+---
+
+### Log #07
+* **Data:** 19/11/2026
+* **Dia da semana:** Quinta-feira
+* **Hora:** 18h38
+* **Status:** Definição de generalização arquitetural (*Schema-Driven*) e detalhamento técnico do algoritmo TF-IDF
+* **Acrescentado:**
+  * **Padrão Arquitetural *Schema-Driven*:** Decisão de manter o motor de processamento simbólico e neural (OpenCV, Regex, Jaro-Winkler, TF-IDF, Motor de Regras e Jev) 100% agnóstico ao domínio, isolando regras específicas (Zootecnia, Saúde, Agro) em arquivos externos de configuração (Perfis JSON/YAML).
+  * **Especificação do algoritmo TF-IDF + Similaridade de Cosseno:** Definido seu papel no pipeline para categorização de formulários qualitativos (respostas textuais abertas), padronização do campo `OBS:` das fichas de manejo e alinhamento de cabeçalhos descritivos longos.
+* **Modificado:**
+  * **Escopo da contribuição de engenharia:** Elevado de um extrator específico para Zootecnia para um framework configurável multi-domínio validado por meio de estudo de caso real na UFOPA.
+* **Deletado / Descartado:** Hardcoding de regras específicas de codornas diretamente na lógica central do backend Python.
+
+---
+
+### Log #08
+* **Data:** 19/11/2026
+* **Dia da semana:** Quinta-feira
+* **Hora:** 18h47
+* **Status:** Validação do entendimento arquitetural (*Schema-Driven* via JSON de domínio) pelo aluno
+* **Acrescentado:**
+  * **Consolidação do papel dos Perfis JSON:** Confirmado que o desenvolvedor parametriza as características práticas de cada domínio em arquivos JSON externos, permitindo que o motor híbrido (simbólico + neural) opere com máxima eficiência em diferentes áreas (Zootecnia, Saúde, Agro) sem alteração no código-fonte do backend.
+  * **Visão de evolução de produto:** Possibilidade de gerar esses perfis JSON dinamicamente via interface React no futuro para usuários finais de outras áreas.
+* **Modificado:** Nenhum item.
+* **Deletado / Descartado:** Nenhum item.
+
+---
+
+### Log #09
+* **Data:** 19/11/2026
+* **Dia da semana:** Quinta-feira
+* **Hora:** 18h50
+* **Status:** Definição da arquitetura de interface web (UX) para operação e configuração de perfis JSON
+* **Acrescentado:**
+  * **Separação de fluxos na interface React:**
+    * *Fluxo de Operação Diária (`/`):* Seletor (Dropdown) de perfis pré-configurados, upload de imagem, grade de conferência *Human-in-the-Loop* com destaque de alertas e exportação em CSV (ocultando a complexidade técnica do JSON do usuário final).
+    * *Fluxo de Configuração (`/perfis`):* Formulário visual guiado onde o próprio frontend converte os campos preenchidos em JSON estruturado para o backend, acompanhado de opção avançada (`Importar/Exportar JSON`) para uso do desenvolvedor.
+* **Modificado:** Nenhum item.
+* **Deletado / Descartado:** Ideia de exigir que o usuário final escreva texto livre ou manipule arquivos JSON manualmente na operação diária.
+
+---
+
+### Log #10
+* **Data:** 20/11/2026
+* **Dia da semana:** Sexta-feira
+* **Hora:** 17h12
+* **Status:** Avaliação técnica sobre viabilidade de Redes Neurais Convolucionais (CNNs) no escopo do TCC
+* **Acrescentado:**
+  * **Parecer sobre Redes Neurais Convolucionais (CNNs):** Análise de vantagens (custo zero de inferência, baixa latência por célula) e desvantagens (necessidade de grande volume de dados rotulados, dificuldade com decimais/textos livres, quebra da generalização *Schema-Driven* e consumo de RAM em Docker gratuito).
+  * **Recomendação metodológica:** Não adotar CNN como motor único do sistema; manter o pipeline híbrido generalizável (`OpenCV + VLM + Camada Simbólica + Jev`) como arquitetura principal e considerar uma CNN leve (via ONNX) apenas como possível modelo de comparação experimental (*ablation study*) para contagem de riscos no artigo do CSBC 2027.
+* **Modificado:** Nenhum item.
+* **Deletado / Descartado:** Nenhum item.
+
+---
+
+### Log #11
+* **Data:** 20/11/2026
+* **Dia da semana:** Sexta-feira
+* **Hora:** 17h21
+* **Status:** Análise crítica de referencial bibliográfico (Carvalho, Santana & Calixto, 2026) e consolidação de salvaguardas técnicas e éticas
+* **Acrescentado:**
+  * **Referência bibliográfica incorporada:** Carvalho, Santana e Calixto (2026) sobre limitações de EasyOCR, TrOCR, pré-processamento OpenCV e pós-processamento lexical em manuscritos brasileiros.
+  * **Métrica formal de avaliação:** Adoção da **Taxa de Erro de Caractere (CER)** (biblioteca `jiwer`) somada à acurácia por campo numérico para avaliação quantitativa do TCC/artigo.
+  * **Requisito arquitetural de privacidade (LGPD):** Envio exclusivo de recortes celulares anônimos para APIs externas, mantendo metadados identificáveis localmente.
+* **Modificado:**
+  * **Escopo do OpenCV no pipeline:** Restrito estritamente à correção geométrica, recorte de grade e detecção de células vazias, vetando operações morfológicas de dilatação sobre traços manuscritos para evitar fusão de caracteres.
+* **Deletado / Descartado:** Uso de substituição automática por dicionário genérico em campos textuais (`OBS:` / qualitativos), devido ao risco comprovado de introduzir erros semânticos silenciosos.
+
+---
+
+### Log #12
+* **Data:** 20/11/2026
+* **Dia da semana:** Sexta-feira
+* **Hora:** 17h45
+* **Status:** Análise comparativa de segundo referencial bibliográfico (Ferreira, 2025) e consolidação das métricas de validação
+* **Acrescentado:**
+  * **Referência bibliográfica incorporada:** Ferreira (2025) — estudo sobre OCR (`EasyOCR`), `Regex` e `NER` em cartões de visita comerciais (TEC de 75,79%), servindo como contraponto empírico para justificar nossa arquitetura neuro-simbólica orientada por grade e esquema JSON.
+  * **Conjunto oficial de métricas do TCC/Artigo consolidado:**
+    * *Nível de caractere:* **CER** (*Character Error Rate*, via `jiwer`).
+    * *Nível de campo/célula:* **TEC** (Taxa de Extração Correta), **Precisão, Revocação e F1-Score** por coluna.
+    * *Nível operacional:* Tempo médio de transcrição + revisão humana vs. baseline manual/ChatGPT do mestrando.
+* **Modificado:** Nenhum item.
+* **Deletado / Descartado:** Nenhum item.
+
+---
+
+### Log #13
+* **Data:** 20/11/2026
+* **Dia da semana:** Sexta-feira
+* **Hora:** 17h58
+* **Status:** Análise crítica do terceiro referencial bibliográfico (Santana, 2025 - UNESP) e encerramento da fase inicial de levantamento teórico
+* **Acrescentado:**
+  * **Referência bibliográfica incorporada:** Santana (2025) — Relatório de Pós-Doutorado (UNESP) sobre extração hierárquica de documentos digitalizados.
+  * **Técnicas aproveitadas do relatório para o nosso pipeline:**
+    1. *Histograma de projeção vertical* sobre imagem binarizada (Otsu) para detecção de limites de tinta e limpeza de bordas de célula sem Deep Learning.
+    2. *Heurística geométrica por posição relativa* para localização determinística de cabeçalhos/rodapés (`DATA:` e `OBS:`).
+    3. *Ciclo virtuoso de rotulação via MVP Web Human-in-the-Loop*: armazenamento das correções feitas pelo usuário na interface React para compor o dataset validado do artigo.
+  * **Consolidação do tripé bibliográfico para o CSBC 2027:** Carvalho et al. (2026), Ferreira (2025) e Santana (2025).
+* **Modificado:** Nenhum item.
+* **Deletado / Descartado:** Adoção de modelos pesados de Deep Learning supervisionado para detecção de layout (*Faster R-CNN*, *GCNs*), descartados devido à baixa generalização sem grandes volumes de dados rotulados (48% IoU em dados reais segundo Santana, 2025).
+
+---
+
+### Log #14
+* **Data:** 20/11/2026
+* **Dia da semana:** Sexta-feira
+* **Hora:** 18h18
+* **Status:** Avaliação técnica e aprovação condicional do **PaddleOCR (v3.7.0)** como motor principal de extração óptica local
+* **Acrescentado:**
+  * **Motor de OCR definido:** Adoção do **`PP-OCRv6` (`tiny`/`small`) executado via `ONNX Runtime`** para leitura local de dígitos manuscritos e cabeçalhos (garantindo custo zero de API, baixo consumo de RAM em Docker gratuito e conformidade com a LGPD), aliado ao **`PP-StructureV3`** para apoio na detecção de coordenadas de células tabulares.
+  * **Roteamento condicional guiado pelo Perfil JSON:** Separação entre células numéricas padrão (processadas localmente pelo `PP-OCRv6`) e células de notação gráfica (`contagem_quadrado` na ficha de manejo), direcionadas a VLM/heurística dedicada.
+* **Modificado:**
+  * **Camada de extração visual:** Consolidada como arquitetura híbrida **OpenCV / PP-StructureV3 + PP-OCRv6 (ONNX local) + VLM seletiva**, substituindo definitivamente EasyOCR e Tesseract.
+* **Deletado / Descartado:** Instalação completa do framework PaddlePaddle pesado ou do modelo `PaddleOCR-VL-1.6 (0.9B)` dentro do container Docker de produção gratuita, para evitar estouro de memória RAM.
+
+---
+
+### Log #15
+* **Data:** 23/11/2026
+* **Dia da semana:** Segunda-feira
+* **Hora:** 14h18
+* **Status:** Análise de 4 novas imagens reais de fichas semanais (`Controle_semanal_do_mestrado.jpg`, `Ficha_de_controle_semanal.jpeg`, `Ficha_de_controle_semanal_2.jpg`, `Outra_ficha_de_controle_semanal.jpeg`) e identificação de 5 requisitos críticos de campo
+* **Acrescentado:**
+  * **Mapeamento de layouts multi-bloco:** Identificado que fichas semanais contêm 3 a 4 sub-tabelas empilhadas por página.
+  * **Mapeamento de metadados periféricos:** Datas escritas verticalmente na margem esquerda fora da grade e valores de `Ração Fornecida` posicionados acima de cada sub-tabela.
+  * **Variantes da notação de 5 ovos:** Confirmadas duas representações gráficas para 5 ovos — quadrado com diagonal (`⧄` / `⧅`) e quadrado seguido de traço (`□ |`), além de sub-agrupamentos em duas colunas dentro da mesma célula.
+  * **Tratamento de unidades e rasuras:** Identificada mistura de unidades nas células (`23g`, `1,346 Kg`), erro humano de escala (`785 Kg` representando gramas) e rasuras fortes com valor corrigido escrito fora da borda direita da tabela.
+  * **Novos mecanismos no motor genérico:** Inclusão de *padding*/varredura de margem no recorte OpenCV, sanitizador numérico de unidades via Regex e detector de rasura por densidade de pixels.
+* **Modificado:** Nenhum item.
+* **Deletado / Descartado:** Nenhum item.
+
+---
+
+### Log #16
+* **Data:** 23/11/2026
+* **Dia da semana:** Segunda-feira
+* **Hora:** 14h33
+* **Status:** Refinamento das regras de negócio de contagem de riscos (múltiplos subgrupos e acúmulo entre dias)
+* **Acrescentado:**
+  * **Semântica de múltiplos grupos na célula:** Documentado que 2 ou 3 colunas internas de riscos dentro de uma mesma célula representam coletas em turnos distintos (manhã/tarde) ou acúmulo de dias anteriores esquecidos, devendo ser contabilizados como **somatória total** ($\sum \text{grupos}$).
+  * **Níveis de severidade no Motor de Regras JSON:** Separação entre `"erro"` (bloqueante) e `"aviso"` (informativo / *soft warning*).
+* **Modificado:**
+  * **Regra biológica `OVOS_INT + OVOS_QUEB <= N_AVES`:** Alterada de regra de bloqueio rígido para **alerta informativo (`soft warning`)**, garantindo que contagens acumuladas de dias anteriores não sejam barradas pelo sistema.
+* **Deletado / Descartado:** Bloqueio determinístico de células onde a quantidade de ovos ultrapassa o número de aves da gaiola.
+
+---
+
+### Log #17
+* **Data:** 23/11/2026
+* **Dia da semana:** Segunda-feira
+* **Hora:** 14h58
+* **Status:** Fechamento do escopo do MVP 1, definição da diretriz de não auto-correção e entrega da arquitetura + Perfil JSON #01
+* **Acrescentado:**
+  * **Alvo oficial do MVP 1 definido:** `Ficha_de_controle_semanal.jpeg`, com expansão posterior de outros modelos via adição de novos arquivos JSON.
+  * **Diretriz de fidelidade de dados:** Proibição de alteração/correção automática silenciosa de valores transcritos (`"auto_correct": false`); inconsistências de unidade, escala ou contagem geram exclusivamente alertas visuais para revisão humana.
+  * **Especificação completa do repositório (`tcc-idp-neurosimbolico/`) e do Perfil JSON #01 (`zootecnia_controle_semanal.json`):** Contemplando multi-blocos, extração de datas verticais na margem esquerda, somatória de múltiplos subgrupos de riscos na mesma célula e regras de severidade `"warning"`.
+* **Modificado:** Nenhum item.
+* **Deletado / Descartado:** Nenhum item.
+
+---
+
+### Log #18
+* **Data:** 23/11/2026
+* **Dia da semana:** Segunda-feira
+* **Hora:** 15h44
+* **Status:** Criação física da estrutura de diretórios pelo aluno e congelamento oficial da arquitetura de arquivos
+* **Acrescentado:**
+  * **Congelamento da árvore de diretórios e nomes de arquivos (`tcc-idp-neurosimbolico/`):** Todos os caminhos e arquivos (`backend/app/main.py`, `schemas.py`, `vision_grid.py`, `extractors.py`, `symbolic_filter.py`, `jev_decider.py`, `csv_exporter.py`, `profiles/zootecnia_controle_semanal.json`, `tests/evaluate_metrics.py`, `requirements.txt`, `Dockerfile`, `frontend/src/...` e `docker-compose.yml`) estão oficialmente fixados como padrão permanente do projeto.
+  * **Compilação consolidada da auditoria:** Histórico completo de Logs #01 a #18 reunido e documentado.
+* **Modificado:** Nenhum item.
+* **Deletado / Descartado:** Nenhum item.
+
+---
+
+#### Log #19
+* **Data:** 23/11/2026 | **Dia:** Segunda-feira | **Hora:** 18h06
+* **Status:** Documentação completa do pipeline técnico e fluxograma ponta a ponta (`pipeline_tcc.md`) finalizada
+* **Acrescentado:**
+  * Criação do documento mestre **`pipeline_tcc.md`** contendo premissas arquiteturais, fluxograma completo (da foto manuscrita ao CSV e métricas do artigo), especificação técnica mapeada 1-para-1 aos arquivos congelados do repositório e matriz comparativa de justificativas técnicas e científicas.
+* **Modificado:** Nenhum item.
+* **Deletado / Descartado:** Nenhum item.
+
+#### Log #20
+* **Data:** 23/11/2026 | **Dia:** Segunda-feira | **Hora:** 18h20
+* **Status:** Atualização do provedor/versão do modelo Jev (`1.14` via OpenRouter) e abertura do levantamento de versionamento rigoroso para o TCC
+* **Acrescentado:**
+  * **Versão e provedor do modelo de decisão fixados:** **Jev 1.14** consumido via **OpenRouter API** (pago, custo residual).
+  * **Requisito formal de reprodutibilidade:** Criação da matriz de versionamento exato (`X.Y.Z`) de todas as ferramentas, modelos e bibliotecas para documentação oficial no `pipeline_tcc.md` e no TCC/artigo CSBC 2027.
+* **Modificado:**
+  * **Integração do módulo `backend/app/pipeline/jev_decider.py`:** Alterada de integração direta com a plataforma TypeSafe AI (`TYPESAFE_API_KEY`) para integração via **OpenRouter API (`OPENROUTER_API_KEY`)** apontando explicitamente para o modelo **Jev 1.14**.
+* **Deletado / Descartado:** Dependência de liberação na fila de espera (*Early Access*) direta da TypeSafe AI.
+
+#### Log #21
+* **Data:** 23/11/2026 | **Dia:** Segunda-feira | **Hora:** 18h24
+* **Status:** Fixação das versões exatas do ambiente base de execução (Python, Node.js e Docker)
+* **Acrescentado:**
+  * **Versões oficiais de runtime e infraestrutura registradas:** `Python 3.12.3`, `Node.js v24.15.0` e `Docker 29.9.3 (build 5457199)`.
+  * **Imagem base definida para o `backend/Dockerfile`:** `python:3.12.3-slim` (espelhando o ambiente local do aluno para reprodutibilidade científica).
+* **Modificado:**
+  * **Matriz de versionamento do TCC:** Atualizada com os três componentes base fixados; bibliotecas Python/JS marcadas para congelamento determinístico via `pip freeze` e `package.json`.
+* **Deletado / Descartado:** Nenhum item.
+
+#### Log #22
+* **Data:** 23/11/2026 | **Dia:** Segunda-feira | **Hora:** 18h31
+* **Status:** Estabelecimento das diretrizes técnicas e científicas para seleção da VLM gratuita em nuvem
+* **Acrescentado:**
+  * **6 critérios formais de seleção de VLM para o módulo `extractors.py`:** (1) preservação de detalhes finos para traços de caneta/quadrados, (2) limites RPM/RPD e suporte a multi-imagem (*batching*), (3) suporte a *few-shot* visual e saída JSON estruturada, (4) ID de versão fixo para reprodutibilidade no CSBC 2027, (5) política de retenção de dados / LGPD e (6) compatibilidade de API e latência.
+* **Modificado:** Nenhum item.
+* **Deletado / Descartado:** Nenhum item.
+
+#### Log #23
+* **Data:** 24/11/2026 | **Dia:** Terça-feira | **Hora:** 00h45
+* **Status:** Validação geométrica sobre imagens HDR reais (`IMG_20261123_110102147_HDR.jpg`[cite: 69], `IMG_20261123_110117568_HDR.jpg`[cite: 70], `IMG_20261123_110341747.jpg`[cite: 71]) e consolidação da lógica de segmentação multi-layout
+* **Acrescentado:**
+  * **Evidências visuais em alta resolução incorporadas:**
+    * `IMG_20261123_110102147_HDR.jpg` (3 tabelas separadas por espaço em branco com cabeçalhos individuais)[cite: 69].
+    * `IMG_20261123_110117568_HDR.jpg` (4 sub-tabelas fundidas em grade contínua sem espaço em branco intermediário, separadas apenas pela linha de cabeçalho `GAIOLA`)[cite: 70].
+    * `IMG_20261123_110341747.jpg` (tabela única contínua de 25 linhas capturada com rotação de 180°)[cite: 71].
+  * **Especificação fechada do algoritmo de `vision_grid.py`:** Auto-orientação ($0^\circ, 90^\circ, 180^\circ, 270^\circ$), fatiamento matricial global por linhas horizontais/verticais, quebra lógica de blocos via detecção da âncora `"GAIOLA"` na Coluna 0 e varredura espacial relativa (topo e margem lateral esquerda) para metadados periféricos.
+* **Modificado:** Nenhum item.
+* **Deletado / Descartado:** Qualquer abordagem baseada na detecção de contornos externos isolados de tabela para separar sub-blocos, devido à existência de sub-tabelas fundidas em grade única[cite: 70].
+
+#### Log #24
+* **Data:** 24/11/2026 | **Dia:** Terça-feira | **Hora:** 01h02
+* **Status:** Atualização do documento mestre `pipeline_tcc.md` com versionamento exato, provedor OpenRouter para Jev `1.14` e lógica multi-layout
+* **Acrescentado:**
+  * **Atualização completa do `pipeline_tcc.md`:** Inclusão da **Matriz Oficial de Versionamento** (`Python 3.12.3`, `Node.js v24.15.0`, `Docker 29.9.3 build 5457199`, `Jev 1.14 via OpenRouter API`, `PaddleOCR 3.7.0`).
+  * **Provedor VLM em estudo registrado:** **Cloudflare Workers AI** incluída como plataforma candidata em avaliação pelo aluno para o extrator `vlm_tally`.
+  * **Detalhamento técnico da Etapa 2 (`vision_grid.py`):** Documentadas formalmente a auto-orientação, o fatiamento atômico global por linhas horizontais/verticais e a quebra lógica por âncora semântica `"GAIOLA"`.
+  * **Decisão de processo:** Confirmado pelo aluno que a codificação só iniciará após o fechamento completo de todos os detalhes do `pipeline_tcc.md`.
+* **Modificado:**
+  * **Provedor do Jev `1.14`:** Atualizado no fluxograma e na especificação do `jev_decider.py` para **OpenRouter API** (já testado e validado com sucesso pelo aluno).
+* **Deletado / Descartado:** Nenhum item.
+
+#### Log #25
+* **Data:** 24/11/2026 | **Dia:** Terça-feira | **Hora:** 13h59
+* **Status:** Aprovação da VLM oficial (`@cf/google/gemma-4-26b-a4b-it` via Cloudflare Workers AI) e consolidação dos requisitos de privacidade e determinismo
+* **Acrescentado:**
+  * **Modelo VLM oficial fixado (`vlm_tally`):** `@cf/google/gemma-4-26b-a4b-it` na **Cloudflare Workers AI** (plano gratuito de 10.000 Neurons/dia, limite de 300 RPM, latência média de ~1–3s e suporte a *batching* multi-imagem).
+  * **Parâmetros de execução determinística:** Uso de `temperature: 0` (ou `0.1`), `seed` fixo e estratégia de *few-shot* em lote por sub-tabela para economia de Neurons.
+  * **Conformidade LGPD formalizada:** Registro da política padrão *Zero Data Retention* e de não treinamento com conteúdo do cliente da Cloudflare Workers AI como respaldo ético/legal para o artigo do CSBC 2027.
+  * **Unificação de cliente HTTP/SDK:** Adoção do endpoint compatível com OpenAI (`https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1`).
+* **Modificado:**
+  * **Especificação da camada VLM (`backend/app/pipeline/extractors.py`):** Atualizada de "em estudo" para especificação fechada com `@cf/google/gemma-4-26b-a4b-it`.
+* **Deletado / Descartado:** Candidatos com alto consumo de tokens de raciocínio interno (ex.: `@cf/qwen/qwen3.8-27b` com `reasoning_effort: xhigh` padrão) e modelos restritos ao plano pago (*Workers Paid plan*).
+
+#### Log #26
+* **Data:** 24/11/2026 | **Dia:** Terça-feira | **Hora:** 14h01
+* **Status:** Revisão de completude do pipeline final e alinhamento técnico de protocolo da API do Jev `1.14`
+* **Acrescentado:**
+  * **Diagnóstico de prontidão do pipeline:** Confirmado que todas as camadas arquiteturais, versões base e modelos de IA estão definidos.
+  * **Cliente HTTP unificado definido:** Adoção de `httpx` para comunicação direta com a *Decisions API* do OpenRouter (`typesafe/jev-1.14`) e com o endpoint compatível da Cloudflare Workers AI (`@cf/google/gemma-4-26b-a4b-it`), mantendo baixo consumo de RAM no container Docker.
+* **Modificado:**
+  * **Protocolo de integração do `backend/app/pipeline/jev_decider.py`:** Refinado de endpoint genérico de *Chat Completions* para a *Decisions API* estruturada do OpenRouter (`/api/alpha/decisions`), garantindo a captura nativa de `choice`, `probabilities` e `confidence`.
+* **Deletado / Descartado:** Nenhum item.
+
+#### Log #27
+* **Data:** 24/11/2026 | **Dia:** Terça-feira | **Hora:** 14h08
+* **Status:** Conclusão definitiva do documento mestre `pipeline_tcc.md` e encerramento da fase de especificação arquitetural
+* **Acrescentado:**
+  * **Contrato real da API do Jev `1.14` registrado:** Endpoint `POST https://openrouter.ai/api/alpha/decisions` com `"model": "typesafe/jev-1.14"`, payload baseado em `"state"` e `"questions"` (`type`, `instructions`, `criteria`), validado empiricamente pelo aluno.
+  * **VLM oficial incorporada ao `pipeline_tcc.md`:** `@cf/google/gemma-4-26b-a4b-it` (Cloudflare Workers AI, $10.000\text{ Neurons/dia}$, $300\text{ RPM}$, `temperature: 0`, `seed` fixo e política contratual de *Zero Data Retention*).
+  * **Dualidade de exportação CSV (`csv_exporter.py`):** Definido `"layout_papel"` como modo padrão (cabeçalho de metadados `Data` / `Grupo` por sub-bloco, fiel à ficha física) e `"tabular_tidy"` como modo opcional para análises estatísticas em séries temporais no Excel.
+* **Modificado:**
+  * **Documento `pipeline_tcc.md`:** Consolidado em sua versão final completa, eliminando todas as pendências de versionamento e especificação de API.
+* **Deletado / Descartado:** Nenhum item.
+
+#### Log #28
+* **Data:** 24/11/2026 | **Dia:** Terça-feira | **Hora:** 14h16
+* **Status:** Correção da regra de contagem de linhas nos perfis JSON (`row_mode: "dynamic"`) para suportar tabelas de tamanho variável
+* **Acrescentado:**
+  * **Delimitadores dinâmicos de bloco (`vision_grid.py` e Perfis JSON):** Inclusão de `"row_mode": "dynamic"` e `"footer_anchors": ["OBS", "OBSERVAÇÕES"]`, permitindo que cada bloco colete linhas continuamente até encontrar uma nova âncora `"GAIOLA"`, uma linha de rodapé `"OBS"` ou o fim físico da grade[cite: 70, 71, 72].
+* **Modificado:**
+  * **Parâmetro `expected_rows_per_block` no Perfil JSON:** Alterado de valor fixo `9` para `null` (dinâmico) por padrão, garantindo compatibilidade nativa com fichas de 9, 25 e 33 linhas[cite: 70, 71, 72].
+* **Deletado / Descartado:** Limite rígido de 9 linhas por sub-tabela na segmentação geométrica.
+
+#### Log #29
+* **Data:** 24/11/2026 | **Dia:** Terça-feira | **Hora:** 14h25
+* **Status:** Validação do arquivo `zootecnia_controle_semanal.json`[cite: 72], orientação de atualização pontual do `pipeline_tcc.md` e elaboração de síntese didática para apresentação ao coorientador
+* **Acrescentado:**
+  * **Validação do Perfil JSON #01 (`backend/profiles/zootecnia_controle_semanal.json`):** Arquivo revisado e aprovado pelo orientador[cite: 72], com recomendação de incluir apenas a chave `"export_mode": "layout_papel"` para alinhamento explícito com o `csv_exporter.py`.
+  * **Instrução de atualização cirúrgica no `pipeline_tcc.md`:** Documentado o ajuste de `"row_mode": "dynamic"` nas Etapas 0 e 2 sem necessidade de reescrever o documento completo.
+  * **Material de apresentação didática:** Elaborado resumo executivo em 5 etapas e estudo de caso ilustrativo (Gaiola 1 de `14/11/26`[cite: 70]) para alinhamento presencial com o Prof. Sandro.
+* **Modificado:** Nenhum item.
+* **Deletado / Descartado:** Nenhum item.
+
+#### Log #30 (Atual)
+* **Data:** 24/11/2026 | **Dia:** Terça-feira | **Hora:** 14h37
+* **Status:** Consolidação incremental dos registros de auditoria (Logs #19 a #30) para atualização do arquivo `auditoria_tcc.md`
+* **Acrescentado:**
+  * **Bloco incremental de auditoria:** Reunião cronológica dos Logs #19 a #30 para incorporação direta no arquivo `auditoria_tcc.md` do repositório `tcc-idp-neurosimbolico/`.
+* **Modificado:** Nenhum item.
+* **Deletado / Descartado:** Nenhum item.

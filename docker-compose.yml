@@ -1,0 +1,29 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: tcc-idp-backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/profiles:/app/profiles
+      - ./backend/tests:/app/tests
+    mem_limit: 512m
+    restart: unless-stopped
+
+  frontend:
+    image: node:24.15.0-slim
+    container_name: tcc-idp-frontend
+    working_dir: /app
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    profiles:
+      - full
+      
