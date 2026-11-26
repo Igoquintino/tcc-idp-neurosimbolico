@@ -157,7 +157,7 @@ F7 (frontend) pode começar logo depois de F1 usando `MOCK_EXTERNAL_APIS=true` e
 
 | ID | Task | Critério de aceite |
 |----|------|--------------------|
-| T9.1 | Dockerfile e compose de produção (doc 05 §4/§5), `requirements.lock.txt` congelado no container | `docker stats` < 512 MB processando uma ficha |
+| T9.1 | Dockerfile e compose de produção (doc 05 §4/§5), `requirements.lock.txt` congelado no container, caminho das fixtures configurável em `config.py` e exigência explícita de `MOCK_EXTERNAL_APIS` (ou padrão `false`) em produção | `docker stats` < 512 MB processando uma ficha; produção falha se `MOCK_EXTERNAL_APIS` não estiver explícito / chaves ausentes |
 | T9.2 | Escolher o host gratuito (backend) e um host estático (frontend) e configurar CORS | URL pública funcional |
 | T9.3 | CI simples (GitHub Actions): ruff + pytest em modo mock + build da imagem | Badge verde |
 | T9.4 | `README.md` raiz: como rodar, arquitetura, variáveis e aviso de LGPD | — |
