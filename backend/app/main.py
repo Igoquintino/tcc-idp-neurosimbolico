@@ -1,24 +1,27 @@
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
-from app.config import Settings, get_settings
-from app.schemas import HealthResponse
+from app.config import get_settings
+from app.errors import ApiError
+from app.routers import documents_router, health_router, profiles_router
+from app.schemas import ErrorResponse
 
 APP_TITLE = "TCC IDP Neuro-Simbólico API"
 
 app = FastAPI(title=APP_TITLE, version=get_settings().version)
 
-health_router = APIRouter(prefix="/api", tags=["health"])
 
-
-@health_router.get("/health", response_model=HealthResponse)
-def get_health(settings: Settings = Depends(get_settings)) -> HealthResponse:
-    """Retorna o estado da API com versão e modo mock vindos das configurações."""
-    return HealthResponse(
-        status="ok",
-        version=settings.version,
-        mock_mode=settings.mock_mode,
-        ocr_loaded=False,
+@app.exception_handler(ApiError)
+async def api_error_handler(_request: Request, exc: ApiError) -> JSONResponse:
+    """Padroniza respostas de erro no envelope `ErrorResponse`."""
+    payload = ErrorResponse(
+        code=exc.code,
+        message=exc.message,
+        details=exc.details,
     )
+    return JSONResponse(status_code=exc.status_code, content=payload.model_dump())
 
 
 app.include_router(health_router)
+app.include_router(profiles_router)
+app.include_router(documents_router)
