@@ -213,6 +213,16 @@ def get_input_image_path(job_id: str, data_dir: Path | None = None) -> Path:
     return img_path
 
 
+def get_job_profile_id(job_id: str, data_dir: Path | None = None) -> str:
+    """Retorna o `profile_id` persistido em `status.json` para o job."""
+    job_dir = _resolve_job_dir(job_id, data_dir=data_dir)
+    payload = _read_status_payload(job_dir, job_id)
+    profile_id = payload.get("profile_id")
+    if not isinstance(profile_id, str) or not profile_id:
+        raise ValueError(f"Job '{job_id}' não possui 'profile_id' válido em status.json.")
+    return profile_id
+
+
 def append_correction(
     job_id: str, entry: CorrectionLogEntry, data_dir: Path | None = None
 ) -> None:
