@@ -1,0 +1,3 @@
+# Dependências mínimas de desenvolvimento (será completado na T0.4)
+-r requirements.txt
+pytest==9.2.0

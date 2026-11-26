@@ -1,22 +1,22 @@
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 
+from app.config import Settings, get_settings
 from app.schemas import HealthResponse
 
 APP_TITLE = "TCC IDP Neuro-Simbólico API"
-APP_VERSION = "0.1.0"
 
-app = FastAPI(title=APP_TITLE, version=APP_VERSION)
+app = FastAPI(title=APP_TITLE, version=get_settings().version)
 
 health_router = APIRouter(prefix="/api", tags=["health"])
 
 
 @health_router.get("/health", response_model=HealthResponse)
-def get_health() -> HealthResponse:
-    """Retorna o estado mínimo da API (esqueleto F0/T0.5, sem leitura de .env)."""
+def get_health(settings: Settings = Depends(get_settings)) -> HealthResponse:
+    """Retorna o estado da API com versão e modo mock vindos das configurações."""
     return HealthResponse(
         status="ok",
-        version=APP_VERSION,
-        mock_mode=True,
+        version=settings.version,
+        mock_mode=settings.mock_mode,
         ocr_loaded=False,
     )
 
