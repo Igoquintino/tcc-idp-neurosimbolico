@@ -161,6 +161,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 
 | Achado | Resolução |
 |--------|-----------|
+| **M7** Rotas da API para revisão e log de correções | `routers/health.py`, `profiles.py`, `documents.py`, `errors.py` (`ErrorResponse`) e `orchestrator.py` *stub* assíncrono com `BackgroundTasks` (T1.6 `d58fbf7`, T1.7 `6ed0868`) |
 | Validação e hash de perfis (`profile.schema.json`) | `profile.schema.json` (`auto_correct: const false`) + `profile_loader.py` com cache e SHA-256 (T1.3, `ab9e4a1`) |
 | **M8** Persistência de jobs e log de correções | `storage.py` com `status.json`, `result.json` atômico e `corrections.jsonl` append-only preservando `raw_value` (T1.5, `3507e46`) |
 | `/api/health` com `mock_mode` fixo e sem teste | `config.py` (pydantic-settings, `SecretStr`, falha rápida) + `test_health.py` (T1.2, `10fdcbe`) |
@@ -192,7 +193,6 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | M2 | 🟡 | Histograma de projeção citado no TCC não está implementado | T2.10 |
 | M3 | 🟡 | Margem vertical fixa em 90° (testar 90° e 270°) | T2.8 |
 | M4 | 🟡 | Limiares *hardcoded* no `vision_grid` (mover para `layout.vision`) | T2.9 |
-| M7 | 🟡 | Rotas da API para revisão e log de correções (persistência concluída na T1.5) | T1.6 |
 | M9 | 🟡 | Variante `□ \|` = 5 ausente das `tally_rules` | T1.4 |
 | M10/M11 | 🟡 | `requirements` com pacotes sem uso (`asarPy`, `cloudpickle`, `opentelemetry-api`, `scikit-learn`/`scipy` pesados); `pandas` citado mas desnecessário (usar `csv` da stdlib) | T0.4 |
 | M12 | 🟡 | Confirmar se a Cloudflare aceita `seed` e `response_format` | T3.7 |
@@ -293,8 +293,8 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | T1.3 ✅ | `profile.schema.json` + `profile_loader.py` (hash) | N2 | 🛡️ INV-02, INV-04, INV-09 | — |
 | T1.4 | Ajustes do Perfil #01 | N1 | 🛡️ INV-04 | T1.3 |
 | T1.5 ✅ | `storage.py` (`corrections.jsonl` append-only) | N2 | 🛡️ INV-01, INV-04, INV-11 | — |
-| T1.6 | Routers `health`, `profiles` e `documents` com fixtures | N2 | — | T1.5 |
-| T1.7 | `orchestrator.py` *stub* + `BackgroundTasks` | N2 | — | T1.5 |
+| T1.6 ✅ | Routers `health`, `profiles` e `documents` com fixtures | N2 | 🛡️ INV-01, INV-04, INV-11 | T1.5 |
+| T1.7 ✅ | `orchestrator.py` *stub* + `BackgroundTasks` | N2 | 🛡️ INV-04, INV-09, INV-10, INV-11 | T1.5 |
 | T1.8 | CORS + limite de upload + MIME | N1 | — | T1.6 |
 | T1.9 | Alias `POST /processar` | N1 | — | T1.6 |
 | **F2 — Visão** |||||
@@ -415,6 +415,8 @@ Sempre que uma task tocar um invariante da seção 2, seja porque a matriz 10.2 
 | 26/11/2026 | 13:03 | T6.2 | 🛡️ INV-01 | `export_value` pura (`human ?? parsed ?? ""`), não lê nem muta `raw_value` | `test_csv_value_precedence.py` (teste de propriedade com prova de mutação pelo revisor); commit `5b4cbf6` |
 | 26/11/2026 | 13:41 | T1.3 | 🛡️ INV-02, INV-04, INV-09 | `profile.schema.json` com `auto_correct: const false`; `profile_loader.py` genérico e SHA-256 determinístico | `test_profile_loader.py` (31 passed, inclui rejeição de `True`, `0` e ausente); revisão S3 APROVADO; commit `ab9e4a1` |
 | 26/11/2026 | 13:41 | T1.5 | 🛡️ INV-01, INV-04, INV-11 | `storage.py` com `corrections.jsonl` append-only, `apply_cell_correction` sem mutar `raw_value`/`parsed_value` e `data_dir` via `Settings` | `test_storage.py` (18 passed, propriedade INV-01 e prefixo byte a byte); revisão S3 APROVADO; commit `3507e46` |
+| 26/11/2026 | 14:04 | T1.7 | 🛡️ INV-04, INV-09, INV-10, INV-11 | `orchestrator.py` *stub* assíncrono schema-driven com `compute_needs_review`, `Alert.source` válido e `Provenance` completo | `test_orchestrator.py` (13 passed); revisão S4 APROVADO COM RESSALVAS; commit `6ed0868` |
+| 26/11/2026 | 14:04 | T1.6 | 🛡️ INV-01, INV-04, INV-11 | Routers `health`, `profiles` e `documents` com `ErrorResponse`, `PATCH` preservando `raw_value` e `export` usando `export_value` | `test_api.py` (15 passed, 110 total); revisão S4 APROVADO COM RESSALVAS; commit `d58fbf7` |
 
 ### 10.6 Orquestração: quem executa cada nível
 
