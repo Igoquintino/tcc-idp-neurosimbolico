@@ -40,3 +40,7 @@ debug_overlay_*.jpg
 # Rascunhos locais (nunca versionar: podem conter anotações sensíveis)
 teste_api.py
 organização.txt
+
+# Imagens de teste: só locais, nunca versionar (LGPD; decisão do autor em 26/11/2026)
+backend/docs/image/*
+!backend/docs/image/README.md
