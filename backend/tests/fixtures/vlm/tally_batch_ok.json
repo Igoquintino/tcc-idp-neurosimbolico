@@ -1,0 +1,20 @@
+{
+  "id": "chatcmpl-mock-vlm-001",
+  "object": "chat.completion",
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"cells\":[{\"cell_id\":\"b1-r1-OVOS_INT\",\"total\":7,\"subgroups\":[4,3],\"legible\":true},{\"cell_id\":\"b1-r1-OVOS_QUEB\",\"total\":1,\"subgroups\":[1],\"legible\":true},{\"cell_id\":\"b2-r5-OVOS_INT\",\"total\":9,\"subgroups\":[4,4,1],\"legible\":true}]}"
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 120,
+    "completion_tokens": 64,
+    "total_tokens": 184
+  }
+}

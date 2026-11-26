@@ -1,0 +1,12 @@
+{
+  "id": "dec-mock-jev-001",
+  "model": "typesafe/jev-1.14",
+  "answers": {
+    "OVOS_INT_plausivel": {
+      "noul": 0.62
+    },
+    "N_AVES_plausivel": {
+      "noul": 0.94
+    }
+  }
+}
