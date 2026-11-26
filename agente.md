@@ -161,6 +161,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 
 | Achado | Resolução |
 |--------|-----------|
+| `/api/health` com `mock_mode` fixo e sem teste | `config.py` (pydantic-settings, `SecretStr`, falha rápida) + `test_health.py` (T1.2, `10fdcbe`) |
 | **C1** Chaves reais em texto puro | Chaves revogadas e regeneradas pelo autor; as novas estão só no `.env`. O `teste_api.py` lê `OPENROUTER_API_KEY` do ambiente. `organização.txt` e `teste_api.py` continuam no `.gitignore` |
 | `.gitignore` ignorava a si mesmo | Linha removida; regras novas: `.env.*` com `!.env.example`, `backend/data/`, `backend/models/*.onnx`, `debug_overlay_*.jpg`, `frontend/.env*`, `.ruff_cache/` |
 | `.dockerignore` com nome inválido (espaços no fim) e vazio na raiz | Removido; criado `backend/.dockerignore` (o contexto de build do compose é `./backend`) |
@@ -195,7 +196,8 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | M12 | 🟡 | Confirmar se a Cloudflare aceita `seed` e `response_format` | T3.7 |
 | — | 🔵 | `auditoria_tcc.md`: reavaliar o Log #04 (o Jev aceita `image_url`) | T5.4 |
 | — | 🟡 | EXIF/GPS dos JPEG de teste não verificado; origem e consentimento a confirmar pelo autor (revisão S1) | autor |
-| — | 🟡 | `/api/health` devolve `mock_mode=True` fixo; falta `test_health.py` (DoD §9) | T1.2 |
+| — | 🟡 | Fixtures do mock ficam em `backend/tests/fixtures`, que o Dockerfile não copia: imagem sem volume + mock → `FixtureNotFoundError` (revisão S2, M1) | T1.6 / T3.3 / F9 |
+| — | 🔵 | Ressalvas S2: `MOCK_EXTERNAL_APIS` padrão `true` (exigir explícito em produção?); placeholder comparado com maiúsculas/minúsculas; `env_file=.env` relativo ao diretório de trabalho; README cita fontes self-hosted (hoje são fontes de sistema) | F9 / F7 |
 | — | 🔵 | Ressalvas do S1: dia da semana do Log #31 (25/11 = quarta); texto de `score` (critérios ordinais) e `probabilities` do `choice`; identificadores indiretos (disciplina/grupo, mão/roupa) no README das imagens; grep de segredo com padrão `cfut_[A-Za-z0-9]{20}` | próximo lote N1 |
 
 ---
@@ -284,7 +286,7 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | T0.8 ✅ | Higiene do `auditoria_tcc.md` + Log #31 | N1 | — | — |
 | **F1 — Contratos e API** |||||
 | T1.1 ✅ | `schemas.py` conforme o doc 03 | N2 | 🛡️ INV-01, INV-10 | — |
-| T1.2 | `config.py` (pydantic-settings, falha rápida) | N1 | 🛡️ INV-11 | — |
+| T1.2 ✅ | `config.py` (pydantic-settings, falha rápida) | N1 | 🛡️ INV-11 | — |
 | T1.3 | `profile.schema.json` + `profile_loader.py` (hash) | N2 | 🛡️ INV-02, INV-04, INV-09 | — |
 | T1.4 | Ajustes do Perfil #01 | N1 | 🛡️ INV-04 | T1.3 |
 | T1.5 | `storage.py` (`corrections.jsonl` append-only) | N2 | 🛡️ INV-01, INV-11 | — |
@@ -312,7 +314,7 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | T3.5 | Mosaico *few-shot* versionado | N1 | 🛡️ INV-04 | — |
 | T3.6 | Teste de LGPD (nada periférico vai para a nuvem) | N2 | 🛡️ INV-05 | T3.3 |
 | T3.7 | Confirmar `seed` e `response_format` na Cloudflare | N1 | 🛡️ INV-09 | chave real (autor) |
-| T3.8 | Modo mock com fixtures determinísticas | N1 | — | — |
+| T3.8 ✅ | Modo mock com fixtures determinísticas | N1 | — | — |
 | **F4 — Simbólica** |||||
 | T4.1 | `rule_engine.py` (AST *whitelist*) | N3 | 🛡️ INV-06, INV-02 | T1.3 |
 | T4.2 | Regex + sanitizador só em `parsed_value` | N2 | 🛡️ INV-01, INV-02 | — |
@@ -329,7 +331,7 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | T5.5 | Falha no upstream → `jev_unavailable` | N1 | 🛡️ INV-03, INV-10 | T5.1 |
 | **F6 — CSV** |||||
 | T6.1 | `layout_papel` e `tabular_tidy` com golden files | N2 | 🛡️ INV-09 | — |
-| T6.2 | Precedência `human_value ?? parsed_value` | N1 | 🛡️ INV-01 | — |
+| T6.2 ✅ | Precedência `human_value ?? parsed_value` | N1 | 🛡️ INV-01 | — |
 | T6.3 | Rota `/export` com `Content-Disposition` | N1 | — | T6.1, T1.6 |
 | **F7 — Frontend** |||||
 | T7.1 | Base: Vite + Router + `tokens.css` + fontes self-host | N1 | 🛡️ INV-05 | T0.6 |
@@ -354,7 +356,7 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | T9.1 | Dockerfile/compose de produção + lock | N2 | 🛡️ INV-08, INV-09, INV-11 | T0.3 |
 | T9.2 | Host gratuito + CORS | N2 | 🛡️ INV-11 | T9.1 |
 | T9.3 | CI (ruff + pytest mock + build) | N1 | 🛡️ INV-11 | — |
-| T9.4 | `README.md` raiz | N1 | — | — |
+| T9.4 ✅ | `README.md` raiz | N1 | — | — |
 | T9.5 | Atualizar `pipeline_tcc.md` (D1/D2, rotas, hashes) | N1 | — | D1, D2 |
 
 **Contagem (73 tasks):** N1 = 31 · N2 = 31 · N3 = 11, incluindo as já concluídas.
@@ -406,6 +408,8 @@ Sempre que uma task tocar um invariante da seção 2, seja porque a matriz 10.2 
 |------|------|------|-----------|-------------|-----------------------------|
 | 25/11/2026 | 17:36 | T0.1 / T0.2 | 🛡️ INV-11 | Chaves rotacionadas e só no `.env`; `teste_api.py` lê do ambiente; `.gitignore` corrigido | `git check-ignore` + busca de chaves vazia; commit `bd59b01` |
 | 26/11/2026 | 00:20 | T0.6 / T0.7 | 🛡️ INV-05 | Frontend sem fontes/CDNs externos; README das imagens com regra LGPD; JPEG fora do git | Revisão revisor-critico (S1, APROVADO COM RESSALVAS); grep de URLs externas no frontend; commits `6e39752`, `18d1d95` |
+| 26/11/2026 | 13:03 | T1.2 | 🛡️ INV-11 | `config.py` único leitor do ambiente; segredos em `SecretStr`; falha rápida sem chave com mock desligado | `test_config.py`, `test_health.py` (33 passed); revisão S2 APROVADO; commit `10fdcbe` |
+| 26/11/2026 | 13:03 | T6.2 | 🛡️ INV-01 | `export_value` pura (`human ?? parsed ?? ""`), não lê nem muta `raw_value` | `test_csv_value_precedence.py` (teste de propriedade com prova de mutação pelo revisor); commit `5b4cbf6` |
 
 ### 10.6 Orquestração: quem executa cada nível
 
