@@ -16,6 +16,8 @@ cp .env.example .env
 
 Por padrão, `MOCK_EXTERNAL_APIS=true` permite executar o projeto e os testes **offline**, sem chaves reais da OpenRouter ou da Cloudflare.
 
+> **Nota sobre Docker e modo mock:** como o `backend/Dockerfile` não copia `tests/` para a imagem, rodar o container com `MOCK_EXTERNAL_APIS=true` exige o volume `./backend/tests:/app/tests` montado (já configurado no `docker-compose.yml`). O caminho configurável de fixtures no `config.py` e a exigência explícita de `MOCK_EXTERNAL_APIS` (ou padrão `false`) em produção estão agendados para a fase **F9**.
+
 ### 2. Subir com Docker Compose
 
 ```bash
@@ -68,7 +70,7 @@ cd backend && MOCK_EXTERNAL_APIS=true ../.venv/bin/python -m pytest -q
 
 | Variável | Padrão / Placeholder | Descrição |
 |----------|----------------------|-----------|
-| `MOCK_EXTERNAL_APIS` | `true` | Quando `true`, usa fixtures locais em `backend/tests/fixtures/` sem chamar APIs externas |
+| `MOCK_EXTERNAL_APIS` | `true` | Quando `true`, usa fixtures locais em `backend/tests/fixtures/` sem chamar APIs externas (em Docker exige o volume `./backend/tests:/app/tests`; na F9 produção exigirá definição explícita ou padrão `false`) |
 | `APP_VERSION` | `0.1.0` | Versão exposta em `/api/health` e na API FastAPI |
 | `LOG_LEVEL` | `INFO` | Nível de log da aplicação |
 | `CORS_ORIGINS` | `http://localhost:5173` | Origens permitidas no CORS |

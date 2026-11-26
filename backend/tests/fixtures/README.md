@@ -10,3 +10,5 @@ Este diretório armazena respostas JSON pequenas e determinísticas para execuç
 ## Uso
 
 As fixtures são carregadas localmente (sem rede) por `app.services.mock_fixtures`.
+
+> **Exigência de volume em Docker:** o `backend/Dockerfile` não copia o diretório `tests/` para a imagem. Por isso, ao rodar em container com `MOCK_EXTERNAL_APIS=true`, é obrigatório montar o volume `./backend/tests:/app/tests` (já presente no `docker-compose.yml`). Na fase **F9**, o caminho das fixtures passará a ser configurável em `app.config.Settings` e o ambiente de produção exigirá definição explícita de `MOCK_EXTERNAL_APIS` (ou padrão `false`).

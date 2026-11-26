@@ -196,8 +196,8 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | M12 | 🟡 | Confirmar se a Cloudflare aceita `seed` e `response_format` | T3.7 |
 | — | 🔵 | `auditoria_tcc.md`: reavaliar o Log #04 (o Jev aceita `image_url`) | T5.4 |
 | — | 🟡 | EXIF/GPS dos JPEG de teste não verificado; origem e consentimento a confirmar pelo autor (revisão S1) | autor |
-| — | 🟡 | Fixtures do mock ficam em `backend/tests/fixtures`, que o Dockerfile não copia: imagem sem volume + mock → `FixtureNotFoundError` (revisão S2, M1) | T1.6 / T3.3 / F9 |
-| — | 🔵 | Ressalvas S2: `MOCK_EXTERNAL_APIS` padrão `true` (exigir explícito em produção?); placeholder comparado com maiúsculas/minúsculas; `env_file=.env` relativo ao diretório de trabalho; README cita fontes self-hosted (hoje são fontes de sistema) | F9 / F7 |
+| — | 🟡 | Fixtures do mock em `backend/tests/fixtures` (fora da imagem Docker): exigência do volume `./backend/tests:/app/tests` documentada; caminho configurável no `config.py` agendado para a F9 (decisão do autor, 26/11) | F9 |
+| — | 🔵 | Ressalvas S2: na F9, produção exigirá `MOCK_EXTERNAL_APIS` explícito (ou padrão `false`) para não rodar simulado sem aviso (decisão do autor, 26/11); placeholder comparado com maiúsculas/minúsculas; `env_file=.env` relativo ao diretório de trabalho; README cita fontes self-hosted (hoje são fontes de sistema) | F9 / F7 |
 | — | 🔵 | Ressalvas do S1: dia da semana do Log #31 (25/11 = quarta); texto de `score` (critérios ordinais) e `probabilities` do `choice`; identificadores indiretos (disciplina/grupo, mão/roupa) no README das imagens; grep de segredo com padrão `cfut_[A-Za-z0-9]{20}` | próximo lote N1 |
 
 ---
@@ -260,6 +260,7 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
    ```
 6. **Ao terminar uma task:** atualize a seção 7 (mova o achado para "Resolvidos"), marque a task como ✅ na matriz 10.2 e, se tocou um invariante, preencha o registro 10.5.
 7. **Toda modificação tem data, hora e motivo** em `docs/registro_modificacoes.md` (seção 10.7). Sem linha no registro, a mudança não está pronta.
+8. **Uso automático das skills Superpowers (orquestrador e subagentes):** sempre que uma skill em `/home/igoquintino/.gemini/config/plugins/superpowers/skills/<skill>/SKILL.md` for aplicável à tarefa, leia o `SKILL.md` e aplique seu processo automaticamente (`using-superpowers`, `subagent-driven-development`, `test-driven-development`, `verification-before-completion`, `systematic-debugging`, `requesting-code-review`, `receiving-code-review`, `writing-plans`). O orquestrador também deve instruir explicitamente o uso das skills Superpowers em toda chamada de subagente.
 
 ### 10.2 Matriz de complexidade das tasks
 
@@ -423,6 +424,12 @@ O agente principal é o **orquestrador**: escolhe a sessão da tabela 10.3, dele
 | Gate | `revisor-critico` (modo **REVISAR**, somente leitura) | o mesmo do orquestrador | qualquer entrega com 🛡️ |
 
 **Fluxo:** orquestrador → executor (relatório no formato do agente) → se o lote tocou 🛡️, `revisor-critico` em modo REVISAR → com veredito APROVADO, o orquestrador commita com as tags `[INV-xx]` e atualiza as seções 7, 10.2 e 10.5. Se o veredito for REPROVADO, a task volta para o mesmo executor junto com o relatório do revisor.
+
+**Superpowers automáticos por papel** (`/home/igoquintino/.gemini/config/plugins/superpowers/skills/`):
+- **Orquestrador:** `using-superpowers`, `subagent-driven-development`, `requesting-code-review`, `verification-before-completion` e `systematic-debugging`.
+- **`executor-leve` (N1):** `verification-before-completion` antes de concluir qualquer lote; `test-driven-development` se a task incluir testes; `systematic-debugging` se algum comando falhar.
+- **`executor-medio` (N2):** `test-driven-development` (ciclo RED → GREEN → REFACTOR obrigatório), `verification-before-completion` antes do relatório, `systematic-debugging` diante de falhas e `receiving-code-review` ao corrigir apontamentos.
+- **`revisor-critico` (N3 / Gate):** no modo IMPLEMENTAR, `writing-plans`, `test-driven-development`, `systematic-debugging` e `verification-before-completion`; no modo REVISAR, `requesting-code-review` e `verification-before-completion`.
 
 ### 10.7 Registro de modificações (data, hora e motivo)
 
