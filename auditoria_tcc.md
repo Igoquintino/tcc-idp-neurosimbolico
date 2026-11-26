@@ -18,7 +18,7 @@ tcc-idp-neurosimbolico/
 │   │   │   ├── vision_grid.py       # OpenCV + PP-StructureV3 (alinhamento, sub-tabelas, células vazias e margens)
 │   │   │   ├── extractors.py        # Roteador: PP-OCRv6 (ONNX local) vs. VLM (contagem de riscos)
 │   │   │   ├── symbolic_filter.py   # Camada clássica: Regex, Jaro-Winkler, TF-IDF e Regras JSON (sem auto-correção)
-│   │   │   ├── jev_decider.py       # Integração TypeSafe Jev (decisão estruturada + probabilidades calibradas)
+│   │   │   ├── jev_decider.py       # Integração Jev 1.14 via OpenRouter Decisions API (typesafe/jev-1.14) (decisão estruturada + probabilidades calibradas)
 │   │   │   └── csv_exporter.py      # Exportação determinística para CSV compatível com Excel
 │   ├── profiles/
 │   │   └── zootecnia_controle_semanal.json  # Perfil JSON #01 (alvo do MVP 1)
@@ -39,6 +39,15 @@ tcc-idp-neurosimbolico/
 │   └── package.json
 └── docker-compose.yml
 ```
+
+---
+
+## Nota de Referência — Tipos de Pergunta na OpenRouter Decisions API (Jev 1.14)
+
+Na integração com o modelo `typesafe/jev-1.14` (`POST https://openrouter.ai/api/alpha/decisions`), cada item de `questions` utiliza um dos três tipos suportados pela API:
+* **`noul`:** avalia a verossimilhança/confiança calibrada de uma afirmação ou leitura proposta (retorna probabilidade contínua em `answers[q].noul`, utilizada pelo pipeline para calibrar `confidence` das linhas sinalizadas).
+* **`choice`:** seleciona uma alternativa discreta dentre um conjunto finito de opções definidas na pergunta (também devolve `probabilities` por opção).
+* **`score`:** classifica a resposta numa escala ordinal definida pela lista de critérios informada na pergunta.
 
 ---
 
@@ -316,7 +325,7 @@ tcc-idp-neurosimbolico/
 
 ---
 
-#### Log #19
+### Log #19
 * **Data:** 23/11/2026 | **Dia:** Segunda-feira | **Hora:** 18h06
 * **Status:** Documentação completa do pipeline técnico e fluxograma ponta a ponta (`pipeline_tcc.md`) finalizada
 * **Acrescentado:**
@@ -324,7 +333,7 @@ tcc-idp-neurosimbolico/
 * **Modificado:** Nenhum item.
 * **Deletado / Descartado:** Nenhum item.
 
-#### Log #20
+### Log #20
 * **Data:** 23/11/2026 | **Dia:** Segunda-feira | **Hora:** 18h20
 * **Status:** Atualização do provedor/versão do modelo Jev (`1.14` via OpenRouter) e abertura do levantamento de versionamento rigoroso para o TCC
 * **Acrescentado:**
@@ -334,7 +343,7 @@ tcc-idp-neurosimbolico/
   * **Integração do módulo `backend/app/pipeline/jev_decider.py`:** Alterada de integração direta com a plataforma TypeSafe AI (`TYPESAFE_API_KEY`) para integração via **OpenRouter API (`OPENROUTER_API_KEY`)** apontando explicitamente para o modelo **Jev 1.14**.
 * **Deletado / Descartado:** Dependência de liberação na fila de espera (*Early Access*) direta da TypeSafe AI.
 
-#### Log #21
+### Log #21
 * **Data:** 23/11/2026 | **Dia:** Segunda-feira | **Hora:** 18h24
 * **Status:** Fixação das versões exatas do ambiente base de execução (Python, Node.js e Docker)
 * **Acrescentado:**
@@ -344,7 +353,7 @@ tcc-idp-neurosimbolico/
   * **Matriz de versionamento do TCC:** Atualizada com os três componentes base fixados; bibliotecas Python/JS marcadas para congelamento determinístico via `pip freeze` e `package.json`.
 * **Deletado / Descartado:** Nenhum item.
 
-#### Log #22
+### Log #22
 * **Data:** 23/11/2026 | **Dia:** Segunda-feira | **Hora:** 18h31
 * **Status:** Estabelecimento das diretrizes técnicas e científicas para seleção da VLM gratuita em nuvem
 * **Acrescentado:**
@@ -352,19 +361,19 @@ tcc-idp-neurosimbolico/
 * **Modificado:** Nenhum item.
 * **Deletado / Descartado:** Nenhum item.
 
-#### Log #23
+### Log #23
 * **Data:** 24/11/2026 | **Dia:** Terça-feira | **Hora:** 00h45
-* **Status:** Validação geométrica sobre imagens HDR reais (`IMG_20261123_110102147_HDR.jpg`[cite: 69], `IMG_20261123_110117568_HDR.jpg`[cite: 70], `IMG_20261123_110341747.jpg`[cite: 71]) e consolidação da lógica de segmentação multi-layout
+* **Status:** Validação geométrica sobre imagens HDR reais (`IMG_20261123_110102147_HDR.jpg`, `IMG_20261123_110117568_HDR.jpg`, `IMG_20261123_110341747.jpg`) e consolidação da lógica de segmentação multi-layout
 * **Acrescentado:**
   * **Evidências visuais em alta resolução incorporadas:**
-    * `IMG_20261123_110102147_HDR.jpg` (3 tabelas separadas por espaço em branco com cabeçalhos individuais)[cite: 69].
-    * `IMG_20261123_110117568_HDR.jpg` (4 sub-tabelas fundidas em grade contínua sem espaço em branco intermediário, separadas apenas pela linha de cabeçalho `GAIOLA`)[cite: 70].
-    * `IMG_20261123_110341747.jpg` (tabela única contínua de 25 linhas capturada com rotação de 180°)[cite: 71].
+    * `IMG_20261123_110102147_HDR.jpg` (3 tabelas separadas por espaço em branco com cabeçalhos individuais).
+    * `IMG_20261123_110117568_HDR.jpg` (4 sub-tabelas fundidas em grade contínua sem espaço em branco intermediário, separadas apenas pela linha de cabeçalho `GAIOLA`).
+    * `IMG_20261123_110341747.jpg` (tabela única contínua de 25 linhas capturada com rotação de 180°).
   * **Especificação fechada do algoritmo de `vision_grid.py`:** Auto-orientação ($0^\circ, 90^\circ, 180^\circ, 270^\circ$), fatiamento matricial global por linhas horizontais/verticais, quebra lógica de blocos via detecção da âncora `"GAIOLA"` na Coluna 0 e varredura espacial relativa (topo e margem lateral esquerda) para metadados periféricos.
 * **Modificado:** Nenhum item.
-* **Deletado / Descartado:** Qualquer abordagem baseada na detecção de contornos externos isolados de tabela para separar sub-blocos, devido à existência de sub-tabelas fundidas em grade única[cite: 70].
+* **Deletado / Descartado:** Qualquer abordagem baseada na detecção de contornos externos isolados de tabela para separar sub-blocos, devido à existência de sub-tabelas fundidas em grade única.
 
-#### Log #24
+### Log #24
 * **Data:** 24/11/2026 | **Dia:** Terça-feira | **Hora:** 01h02
 * **Status:** Atualização do documento mestre `pipeline_tcc.md` com versionamento exato, provedor OpenRouter para Jev `1.14` e lógica multi-layout
 * **Acrescentado:**
@@ -376,7 +385,7 @@ tcc-idp-neurosimbolico/
   * **Provedor do Jev `1.14`:** Atualizado no fluxograma e na especificação do `jev_decider.py` para **OpenRouter API** (já testado e validado com sucesso pelo aluno).
 * **Deletado / Descartado:** Nenhum item.
 
-#### Log #25
+### Log #25
 * **Data:** 24/11/2026 | **Dia:** Terça-feira | **Hora:** 13h59
 * **Status:** Aprovação da VLM oficial (`@cf/google/gemma-4-26b-a4b-it` via Cloudflare Workers AI) e consolidação dos requisitos de privacidade e determinismo
 * **Acrescentado:**
@@ -388,7 +397,7 @@ tcc-idp-neurosimbolico/
   * **Especificação da camada VLM (`backend/app/pipeline/extractors.py`):** Atualizada de "em estudo" para especificação fechada com `@cf/google/gemma-4-26b-a4b-it`.
 * **Deletado / Descartado:** Candidatos com alto consumo de tokens de raciocínio interno (ex.: `@cf/qwen/qwen3.8-27b` com `reasoning_effort: xhigh` padrão) e modelos restritos ao plano pago (*Workers Paid plan*).
 
-#### Log #26
+### Log #26
 * **Data:** 24/11/2026 | **Dia:** Terça-feira | **Hora:** 14h01
 * **Status:** Revisão de completude do pipeline final e alinhamento técnico de protocolo da API do Jev `1.14`
 * **Acrescentado:**
@@ -398,7 +407,7 @@ tcc-idp-neurosimbolico/
   * **Protocolo de integração do `backend/app/pipeline/jev_decider.py`:** Refinado de endpoint genérico de *Chat Completions* para a *Decisions API* estruturada do OpenRouter (`/api/alpha/decisions`), garantindo a captura nativa de `choice`, `probabilities` e `confidence`.
 * **Deletado / Descartado:** Nenhum item.
 
-#### Log #27
+### Log #27
 * **Data:** 24/11/2026 | **Dia:** Terça-feira | **Hora:** 14h08
 * **Status:** Conclusão definitiva do documento mestre `pipeline_tcc.md` e encerramento da fase de especificação arquitetural
 * **Acrescentado:**
@@ -409,29 +418,52 @@ tcc-idp-neurosimbolico/
   * **Documento `pipeline_tcc.md`:** Consolidado em sua versão final completa, eliminando todas as pendências de versionamento e especificação de API.
 * **Deletado / Descartado:** Nenhum item.
 
-#### Log #28
+### Log #28
 * **Data:** 24/11/2026 | **Dia:** Terça-feira | **Hora:** 14h16
 * **Status:** Correção da regra de contagem de linhas nos perfis JSON (`row_mode: "dynamic"`) para suportar tabelas de tamanho variável
 * **Acrescentado:**
-  * **Delimitadores dinâmicos de bloco (`vision_grid.py` e Perfis JSON):** Inclusão de `"row_mode": "dynamic"` e `"footer_anchors": ["OBS", "OBSERVAÇÕES"]`, permitindo que cada bloco colete linhas continuamente até encontrar uma nova âncora `"GAIOLA"`, uma linha de rodapé `"OBS"` ou o fim físico da grade[cite: 70, 71, 72].
+  * **Delimitadores dinâmicos de bloco (`vision_grid.py` e Perfis JSON):** Inclusão de `"row_mode": "dynamic"` e `"footer_anchors": ["OBS", "OBSERVAÇÕES"]`, permitindo que cada bloco colete linhas continuamente até encontrar uma nova âncora `"GAIOLA"`, uma linha de rodapé `"OBS"` ou o fim físico da grade.
 * **Modificado:**
-  * **Parâmetro `expected_rows_per_block` no Perfil JSON:** Alterado de valor fixo `9` para `null` (dinâmico) por padrão, garantindo compatibilidade nativa com fichas de 9, 25 e 33 linhas[cite: 70, 71, 72].
+  * **Parâmetro `expected_rows_per_block` no Perfil JSON:** Alterado de valor fixo `9` para `null` (dinâmico) por padrão, garantindo compatibilidade nativa com fichas de 9, 25 e 33 linhas.
 * **Deletado / Descartado:** Limite rígido de 9 linhas por sub-tabela na segmentação geométrica.
 
-#### Log #29
+### Log #29
 * **Data:** 24/11/2026 | **Dia:** Terça-feira | **Hora:** 14h25
-* **Status:** Validação do arquivo `zootecnia_controle_semanal.json`[cite: 72], orientação de atualização pontual do `pipeline_tcc.md` e elaboração de síntese didática para apresentação ao coorientador
+* **Status:** Validação do arquivo `zootecnia_controle_semanal.json`, orientação de atualização pontual do `pipeline_tcc.md` e elaboração de síntese didática para apresentação ao coorientador
 * **Acrescentado:**
-  * **Validação do Perfil JSON #01 (`backend/profiles/zootecnia_controle_semanal.json`):** Arquivo revisado e aprovado pelo orientador[cite: 72], com recomendação de incluir apenas a chave `"export_mode": "layout_papel"` para alinhamento explícito com o `csv_exporter.py`.
+  * **Validação do Perfil JSON #01 (`backend/profiles/zootecnia_controle_semanal.json`):** Arquivo revisado e aprovado pelo orientador, com recomendação de incluir apenas a chave `"export_mode": "layout_papel"` para alinhamento explícito com o `csv_exporter.py`.
   * **Instrução de atualização cirúrgica no `pipeline_tcc.md`:** Documentado o ajuste de `"row_mode": "dynamic"` nas Etapas 0 e 2 sem necessidade de reescrever o documento completo.
-  * **Material de apresentação didática:** Elaborado resumo executivo em 5 etapas e estudo de caso ilustrativo (Gaiola 1 de `14/11/26`[cite: 70]) para alinhamento presencial com o Prof. Sandro.
+  * **Material de apresentação didática:** Elaborado resumo executivo em 5 etapas e estudo de caso ilustrativo (Gaiola 1 de `14/11/26`) para alinhamento presencial com o Prof. Sandro.
 * **Modificado:** Nenhum item.
 * **Deletado / Descartado:** Nenhum item.
 
-#### Log #30 (Atual)
+### Log #30
 * **Data:** 24/11/2026 | **Dia:** Terça-feira | **Hora:** 14h37
 * **Status:** Consolidação incremental dos registros de auditoria (Logs #19 a #30) para atualização do arquivo `auditoria_tcc.md`
 * **Acrescentado:**
   * **Bloco incremental de auditoria:** Reunião cronológica dos Logs #19 a #30 para incorporação direta no arquivo `auditoria_tcc.md` do repositório `tcc-idp-neurosimbolico/`.
 * **Modificado:** Nenhum item.
+* **Deletado / Descartado:** Nenhum item.
+
+---
+
+### Log #31
+* **Data:** 25/11/2026 | **Dia:** Quarta-feira | **Hora:** 18h02 (horário do evento registrado; o texto deste log foi escrito em 26/11/2026, 00h20)
+* **Status:** Registro da auditoria técnica (24/11/2026, commit base `b635bfe`) e das correções iniciais de saneamento e contratos (25/11/2026); decisões D1–D7 permanecem pendentes
+* **Acrescentado:**
+  * **Auditoria técnica completa (`docs/auditoria/01..06`, realizada em 24/11/2026 sobre o commit `b635bfe`):** Levantamento de diagnóstico de arquitetura, contratos de API, frontend, infraestrutura e backlog priorizado (73 tasks em F0–F9), identificando achados críticos (C1–C5), altos (A1–A7) e médios (M1–M12).
+  * **Guia consolidado e governança de invariantes:** Criação de `agente.md` (invariantes `INV-01`…`INV-12`, matriz de complexidade e protocolo de sinalização) e de `docs/registro_modificacoes.md` (trilha cronológica de modificações).
+  * **Imagens de teste:** Inclusão de 5 arquivos JPEG em `backend/docs/image/` (documentação de origem, consentimento e anonimização pendente na task T0.7).
+* **Modificado (correções aplicadas em 25/11/2026):**
+  * **Achado C1 (segredos expostos):** Chaves antigas revogadas e regeneradas pelo autor, mantidas exclusivamente no `.env`; `teste_api.py` atualizado para ler `OPENROUTER_API_KEY` do ambiente.
+  * **Higiene de versionamento e container:** `.gitignore` corrigido (removida a regra que ignorava a si mesmo e adicionadas regras para `.env*` com exceção de `.env.example`, `backend/data/`, `backend/models/*.onnx`, `debug_overlay_*.jpg`, `frontend/.env*`, `.ruff_cache/`); `.dockerignore` inválido na raiz substituído por `backend/.dockerignore`; `COPY ./tests` removido do `backend/Dockerfile`; `.env.example` completado conforme `docs/auditoria/05`.
+  * **Achados A1 / M5 / M6 (contratos):** `backend/app/schemas.py` atualizado para o contrato definido em `docs/auditoria/03_contratos_api.md` (§2).
+* **Decisões pendentes (NÃO fechadas nesta etapa — aguardando definição com o orientador):**
+  * **D1:** Runtime de OCR local (`rapidocr-onnxruntime` vs. pesos ONNX com pré/pós-processamento próprio vs. PaddleOCR completo).
+  * **D2:** Remoção ou manutenção do `PP-StructureV3` frente à restrição de não usar PaddlePaddle (Log #14).
+  * **D3:** Estratégia de persistência (arquivos JSON/JSONL vs. SQLite vs. Postgres).
+  * **D4:** Modelo de execução (síncrono vs. `BackgroundTasks` + polling vs. fila).
+  * **D5:** Alinhamento da versão do Python local (`.venv` em 3.13.16 vs. imagem `3.12.3`).
+  * **D6:** Granularidade das chamadas ao Jev (por célula vs. por linha vs. por bloco).
+  * **D7:** Formato regional do CSV (`;` + BOM vs. `,` + ponto).
 * **Deletado / Descartado:** Nenhum item.
