@@ -1,59 +1,24 @@
-export OPENROUTER_API_KEY=sk-or-v1-...
+from fastapi import APIRouter, FastAPI
 
-import requests
-import base64
-import json
+from app.schemas import HealthResponse
 
-with open("image.png", "rb") as f:
-  image_base64 = base64.b64encode(f.read()).decode("utf-8")
+APP_TITLE = "TCC IDP Neuro-Simbólico API"
+APP_VERSION = "0.1.0"
 
-# The model answers narrow, typed questions about the state. Your code owns the workflow.
-response = requests.post(
-  url="https://openrouter.ai/api/alpha/decisions",
-  headers={
-    "Authorization": "Bearer <OPENROUTER_API_KEY>",
-    "Content-Type": "application/json",
-    "HTTP-Referer": "<YOUR_SITE_URL>", # Optional. Site URL for rankings on openrouter.ai.
-    "X-OpenRouter-Title": "<YOUR_SITE_NAME>", # Optional. Site title for rankings on openrouter.ai.
-  },
-  data=json.dumps({
-    "model": "typesafe/jev-1.14",
-    "state": [
-      "Listing: vintage red bicycle, light scratches on the frame",
-      {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image_base64}"}}
-    ],
-    "questions": {
-      "matches_listing": {
-        "type": "noul",
-        "instructions": "Does the attached media show the listed item?",
-        "criteria": {
-          "true": "The listed item is shown",
-          "false": "Something else or nothing is shown"
-        }
-      },
-      "category": {
-        "type": "choice",
-        "instructions": "Which category fits this listing?",
-        "criteria": {
-          "bikes": "Complete bicycles",
-          "parts": "Components and accessories",
-          "apparel": "Clothing and gear"
-        }
-      },
-      "condition": {
-        "type": "score",
-        "instructions": "How worn is the item?",
-        "criteria": ["Like new", "Light wear", "Heavy wear"]
-      }
-    }
-  })
-)
+app = FastAPI(title=APP_TITLE, version=APP_VERSION)
 
-answers = response.json()["answers"]
-# noul is a probability from 0 (no) to 1 (yes); choice and score carry the full distribution.
-print(answers["matches_listing"]["noul"])
-print(answers["category"]["choice"], answers["category"]["probabilities"])
-print(answers["condition"]["score"])
+health_router = APIRouter(prefix="/api", tags=["health"])
 
-if answers["matches_listing"]["noul"] > 0.8 and answers["category"]["choice"] == "bikes":
-  pass  # publish_listing(...)
+
+@health_router.get("/health", response_model=HealthResponse)
+def get_health() -> HealthResponse:
+    """Retorna o estado mínimo da API (esqueleto F0/T0.5, sem leitura de .env)."""
+    return HealthResponse(
+        status="ok",
+        version=APP_VERSION,
+        mock_mode=True,
+        ocr_loaded=False,
+    )
+
+
+app.include_router(health_router)
