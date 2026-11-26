@@ -1,0 +1,42 @@
+# Ambientes virtuais Python
+.venv/
+venv/
+env/
+
+# Variáveis de ambiente e segredos (o modelo .env.example é versionado)
+.env
+.env.*
+!.env.example
+frontend/.env*
+
+# Cache e compilados Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+
+.agents
+
+# Frontend (Node / Vite)
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Dados de execução (jobs, resultados, log de correções / ground truth)
+backend/data/
+
+# Modelos locais pesados (pesos ONNX baixados no build por scripts/download_models.py)
+backend/models/*.onnx
+
+# Artefatos de depuração do vision_grid
+debug_overlay_*.jpg
+
+# Arquivos de sistema e editores
+.DS_Store
+.vscode/
+.idea/
+
+# Rascunhos locais (nunca versionar: podem conter anotações sensíveis)
+teste_api.py
+organização.txt

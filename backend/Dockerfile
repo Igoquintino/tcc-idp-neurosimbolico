@@ -16,7 +16,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 COPY ./app /app/app
 COPY ./profiles /app/profiles
-COPY ./tests /app/tests
+# tests/ fica fora da imagem (ver .dockerignore); em dev é montado via volume no compose
 
 EXPOSE 8000
 

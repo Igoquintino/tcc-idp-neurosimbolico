@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+tests/
+docs/
+data/
+models/*.onnx
+.env
+.env.*
+debug_overlay_*.jpg

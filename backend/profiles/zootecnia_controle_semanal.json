@@ -1,72 +1,127 @@
 {
   "profile_id": "zootecnia_controle_semanal_v1",
   "domain": "Zootecnia - Avicultura",
+  "schema_version": "1.0",
   "document_title": "Ficha de controle semanal",
   "layout": {
     "multi_block": true,
     "row_mode": "dynamic",
-    "expected_rows_per_block":  null,
+    "expected_rows_per_block": null,
     "block_anchor_header": "GAIOLA",
-    "footer_anchors": ["OBS", "OBSERVAÇÕES"],
+    "footer_anchors": [
+      "OBS",
+      "OBSERVAÇÕES"
+    ],
     "peripheral_metadata": [
       {
         "field": "data_coleta",
-        "search_zones": ["top_header", "left_margin_vertical"],
+        "search_zones": [
+          "top_header",
+          "left_margin_vertical"
+        ],
         "regex": "^\\d{2}/\\d{2}/\\d{2,4}$",
         "propagate_to_rows": true
       },
       {
         "field": "grupo",
-        "search_zones": ["document_title_area"],
+        "search_zones": [
+          "document_title_area"
+        ],
         "regex": "\\d+",
         "propagate_to_rows": true
       }
-    ]
+    ],
+    "vision": {
+      "empty_ink_threshold": 0.010,
+      "min_cell_px": 12,
+      "multi_table_min_area_ratio": 0.05,
+      "margin_rotation_candidates": [
+        90,
+        270
+      ]
+    }
   },
   "columns": [
     {
       "canonical_name": "GAIOLA",
-      "aliases": ["GAIOLA", "Gaiola"],
+      "aliases": [
+        "GAIOLA",
+        "Gaiola"
+      ],
       "data_type": "integer",
       "extractor": "ppocr_onnx",
-      "required": true
+      "required": true,
+      "regex": "^\\d{1,3}$"
     },
     {
       "canonical_name": "N_AVES",
-      "aliases": ["Nº AVES", "N° AVES", "N aves"],
+      "aliases": [
+        "Nº AVES",
+        "N° AVES",
+        "N aves"
+      ],
       "data_type": "integer",
       "extractor": "ppocr_onnx",
-      "required": true
+      "required": true,
+      "range": {
+        "min": 0,
+        "max": 20
+      }
     },
     {
       "canonical_name": "OVOS_INT",
-      "aliases": ["OV INT", "OVOS INT", "ovos inteiros"],
+      "aliases": [
+        "OV INT",
+        "OVOS INT",
+        "ovos inteiros"
+      ],
       "data_type": "tally_square_sum",
       "extractor": "vlm_tally",
       "tally_rules": {
-        "stroke_values": { "1_side": 1, "2_sides": 2, "3_sides": 3, "closed_square": 4, "square_with_diagonal": 5 },
+        "stroke_values": {
+          "1_side": 1,
+          "2_sides": 2,
+          "3_sides": 3,
+          "closed_square": 4,
+          "square_with_diagonal": 5
+        },
         "sum_horizontal_subgroups": true,
-        "flag_if_subgroups_gte": 3
+        "flag_if_subgroups_gte": 3,
+        "square_plus_stroke": 5
       },
       "empty_default": 0
     },
     {
       "canonical_name": "OVOS_QUEB",
-      "aliases": ["OV QUEB", "OVOS QUEB", "ovos quebrados"],
+      "aliases": [
+        "OV QUEB",
+        "OVOS QUEB",
+        "ovos quebrados"
+      ],
       "data_type": "tally_square_sum",
       "extractor": "vlm_tally",
       "tally_rules": {
-        "stroke_values": { "1_side": 1, "2_sides": 2, "3_sides": 3, "closed_square": 4, "square_with_diagonal": 5 },
+        "stroke_values": {
+          "1_side": 1,
+          "2_sides": 2,
+          "3_sides": 3,
+          "closed_square": 4,
+          "square_with_diagonal": 5
+        },
         "sum_horizontal_subgroups": true
       },
       "empty_default": 0
     },
     {
       "canonical_name": "AVES_MORTAS",
-      "aliases": ["Nº aves mortas", "Nº AVES MORTAS"],
+      "aliases": [
+        "Nº aves mortas",
+        "Nº AVES MORTAS"
+      ],
       "data_type": "integer",
       "extractor": "ppocr_onnx",
-      "empty_default": 0
+      "empty_default": 0,
+      "required": false
     }
   ],
   "validation_rules": [
@@ -85,6 +140,14 @@
       "message": "3 ou mais colunas de riscos detectadas (verificar acúmulo de dias)."
     }
   ],
+  "jev": {
+    "enabled": true,
+    "granularity": "row",
+    "question_templates": [
+      "value_plausible",
+      "column_consistent"
+    ]
+  },
   "confidence_threshold": 0.85,
   "export_mode": "layout_papel"
 }
