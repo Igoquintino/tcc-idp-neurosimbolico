@@ -28,6 +28,7 @@ def test_settings_defaults_in_mock_mode(monkeypatch: pytest.MonkeyPatch, tmp_pat
     assert settings.cors_origins_list == ["http://localhost:5173"]
     assert settings.MAX_UPLOAD_MB == 15
     assert settings.DATA_DIR == Path("/app/data")
+    assert settings.data_dir == Path("/app/data")
     assert settings.MODELS_DIR == Path("/app/models")
     assert settings.OPENROUTER_DECISIONS_URL == "https://openrouter.ai/api/alpha/decisions"
     assert settings.JEV_MODEL_ID == "typesafe/jev-1.14"

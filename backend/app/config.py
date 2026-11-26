@@ -67,6 +67,10 @@ class Settings(BaseSettings):
         return self.APP_VERSION
 
     @property
+    def data_dir(self) -> Path:
+        return self.DATA_DIR
+
+    @property
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
 
