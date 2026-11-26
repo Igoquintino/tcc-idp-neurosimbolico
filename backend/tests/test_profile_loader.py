@@ -1,0 +1,321 @@
+import copy
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from app.services.profile_loader import (
+    ProfileNotFoundError,
+    ProfileValidationError,
+    clear_profile_cache,
+    compute_profile_sha256,
+    get_profile_with_hash,
+    list_profiles,
+    load_profile,
+    load_profile_schema,
+    validate_profile_data,
+)
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+PROFILES_DIR = BACKEND_DIR / "profiles"
+
+
+def _minimal_generic_profile() -> dict[str, Any]:
+    """Perfil sintético neutro de domínio para provar comportamento schema-driven (INV-04)."""
+    return {
+        "profile_id": "generic_inventory_v1",
+        "schema_version": "1.0",
+        "domain": "Logística - Inventário",
+        "document_title": "Planilha de contagem",
+        "layout": {
+            "multi_block": False,
+            "row_mode": "fixed",
+            "expected_rows_per_block": 10,
+            "block_anchor_header": "ITEM_ID",
+            "footer_anchors": ["OBSERVACOES"],
+            "peripheral_metadata": [
+                {
+                    "field": "data_registro",
+                    "search_zones": ["top_header"],
+                    "regex": r"^\d{2}/\d{2}/\d{4}$",
+                    "propagate_to_rows": True,
+                }
+            ],
+            "vision": {
+                "empty_ink_threshold": 0.02,
+                "min_cell_px": 14,
+                "multi_table_min_area_ratio": 0.1,
+                "margin_rotation_candidates": [0, 90],
+            },
+        },
+        "columns": [
+            {
+                "canonical_name": "ITEM_ID",
+                "aliases": ["ITEM", "Código"],
+                "data_type": "integer",
+                "extractor": "ppocr_onnx",
+                "required": True,
+                "regex": r"^\d{1,4}$",
+            },
+            {
+                "canonical_name": "QTD_CONTADA",
+                "aliases": ["QTD", "Quantidade"],
+                "data_type": "tally_square_sum",
+                "extractor": "vlm_tally",
+                "empty_default": 0,
+                "range": {"min": 0, "max": 100},
+                "tally_rules": {"sum_horizontal_subgroups": True},
+            },
+        ],
+        "validation_rules": [
+            {
+                "rule_id": "limite_contagem",
+                "expression": "QTD_CONTADA > 50",
+                "severity": "warning",
+                "auto_correct": False,
+                "message": "Contagem acima do esperado.",
+            }
+        ],
+        "jev": {
+            "enabled": True,
+            "granularity": "row",
+            "question_templates": ["value_plausible"],
+        },
+        "confidence_threshold": 0.85,
+        "export_mode": "tabular_tidy",
+    }
+
+
+@pytest.fixture(autouse=True)
+def _clear_cache_around_tests() -> None:
+    clear_profile_cache()
+    yield
+    clear_profile_cache()
+
+
+def test_load_profile_schema_has_inv02_auto_correct_const_false() -> None:
+    schema = load_profile_schema()
+
+    assert schema["type"] == "object"
+    assert schema["additionalProperties"] is False
+    rule_props = schema["properties"]["validation_rules"]["items"]["properties"]
+    assert rule_props["auto_correct"] == {"type": "boolean", "const": False}
+
+
+def test_load_profile_01_by_profile_id_even_when_filename_differs() -> None:
+    profile = load_profile("zootecnia_controle_semanal_v1", profiles_dir=PROFILES_DIR)
+
+    assert profile["profile_id"] == "zootecnia_controle_semanal_v1"
+    assert profile["document_title"] == "Ficha de controle semanal"
+    assert len(profile["columns"]) == 5
+
+
+def test_list_profiles_returns_sorted_profile_summaries_skipping_invalid_files(
+    tmp_path: Path,
+) -> None:
+    p_b = _minimal_generic_profile()
+    p_b["profile_id"] = "beta_form_v1"
+    p_a = _minimal_generic_profile()
+    p_a["profile_id"] = "alpha_form_v2"
+    p_a["domain"] = "Outro Domínio"
+    p_a["document_title"] = "Outro Documento"
+    p_invalid = _minimal_generic_profile()
+    p_invalid["profile_id"] = "broken_v1"
+    p_invalid["validation_rules"][0]["auto_correct"] = True
+
+    (tmp_path / "b.json").write_text(json.dumps(p_b), encoding="utf-8")
+    (tmp_path / "alpha_form_v2.json").write_text(json.dumps(p_a), encoding="utf-8")
+    (tmp_path / "broken.json").write_text(json.dumps(p_invalid), encoding="utf-8")
+    (tmp_path / "extra.schema.json").write_text('{"type": "object"}', encoding="utf-8")
+
+    summaries = list_profiles(profiles_dir=tmp_path)
+
+    assert [s.profile_id for s in summaries] == ["alpha_form_v2", "beta_form_v1"]
+    assert summaries[0].domain == "Outro Domínio"
+    assert summaries[0].columns == ["ITEM_ID", "QTD_CONTADA"]
+    assert summaries[0].export_mode == "tabular_tidy"
+
+
+def test_rejects_auto_correct_true_inv02() -> None:
+    """INV-02: toda regra com auto_correct != false deve ser rejeitada."""
+    bad = _minimal_generic_profile()
+    bad["validation_rules"][0]["auto_correct"] = True
+
+    with pytest.raises(ProfileValidationError) as exc_info:
+        validate_profile_data(bad)
+
+    msg = str(exc_info.value)
+    assert "validation_rules[0].auto_correct" in msg
+    assert exc_info.value.errors
+
+
+def test_rejects_missing_auto_correct_inv02() -> None:
+    bad = _minimal_generic_profile()
+    del bad["validation_rules"][0]["auto_correct"]
+
+    with pytest.raises(ProfileValidationError) as exc_info:
+        validate_profile_data(bad)
+
+    assert "auto_correct" in str(exc_info.value)
+
+
+@pytest.mark.parametrize("bad_id", ["INVALID_UPPER", "sem_versao", "foo_v", "foo-bar_v1", ""])
+def test_rejects_invalid_profile_id_pattern(bad_id: str) -> None:
+    bad = _minimal_generic_profile()
+    bad["profile_id"] = bad_id
+
+    with pytest.raises(ProfileValidationError) as exc_info:
+        validate_profile_data(bad)
+
+    assert "profile_id" in str(exc_info.value)
+
+
+@pytest.mark.parametrize("bad_threshold", [-0.01, 1.01, True, "0.85"])
+def test_rejects_out_of_range_or_wrong_type_confidence_threshold(bad_threshold: Any) -> None:
+    bad = _minimal_generic_profile()
+    bad["confidence_threshold"] = bad_threshold
+
+    with pytest.raises(ProfileValidationError) as exc_info:
+        validate_profile_data(bad)
+
+    assert "confidence_threshold" in str(exc_info.value)
+
+
+def test_rejects_unknown_extractor() -> None:
+    bad = _minimal_generic_profile()
+    bad["columns"][0]["extractor"] = "chatgpt_vision"
+
+    with pytest.raises(ProfileValidationError) as exc_info:
+        validate_profile_data(bad)
+
+    assert "columns[0].extractor" in str(exc_info.value)
+
+
+def test_rejects_additional_unknown_property_at_root_and_nested() -> None:
+    bad_root = _minimal_generic_profile()
+    bad_root["unexpected_field"] = 123
+
+    with pytest.raises(ProfileValidationError) as exc_info_root:
+        validate_profile_data(bad_root)
+    assert "unexpected_field" in str(exc_info_root.value)
+
+    bad_col = _minimal_generic_profile()
+    bad_col["columns"][0]["unknown_col_opt"] = True
+
+    with pytest.raises(ProfileValidationError) as exc_info_col:
+        validate_profile_data(bad_col)
+    assert "unknown_col_opt" in str(exc_info_col.value)
+
+
+@pytest.mark.parametrize(
+    "missing_key",
+    [
+        "profile_id",
+        "schema_version",
+        "domain",
+        "document_title",
+        "layout",
+        "columns",
+        "confidence_threshold",
+        "export_mode",
+    ],
+)
+def test_rejects_missing_required_root_field(missing_key: str) -> None:
+    bad = _minimal_generic_profile()
+    del bad[missing_key]
+
+    with pytest.raises(ProfileValidationError) as exc_info:
+        validate_profile_data(bad)
+
+    assert missing_key in str(exc_info.value)
+
+
+def test_allows_nullable_expected_rows_per_block_when_dynamic() -> None:
+    profile = _minimal_generic_profile()
+    profile["layout"]["row_mode"] = "dynamic"
+    profile["layout"]["expected_rows_per_block"] = None
+
+    validate_profile_data(profile)
+
+
+def test_rejects_invalid_expected_rows_per_block_minimum_or_bool() -> None:
+    for invalid_val in (0, -2, True):
+        bad = _minimal_generic_profile()
+        bad["layout"]["expected_rows_per_block"] = invalid_val
+        with pytest.raises(ProfileValidationError):
+            validate_profile_data(bad)
+
+
+def test_compute_profile_sha256_deterministic_and_get_profile_with_hash(tmp_path: Path) -> None:
+    """INV-09: hash SHA-256 determinístico de 64 chars hex para rastreabilidade."""
+    profile = _minimal_generic_profile()
+    raw_bytes = json.dumps(profile, ensure_ascii=False, indent=2).encode("utf-8")
+    profile_path = tmp_path / "generic_inventory_v1.json"
+    profile_path.write_bytes(raw_bytes)
+
+    expected_file_hash = hashlib.sha256(raw_bytes).hexdigest()
+    assert len(expected_file_hash) == 64
+    assert compute_profile_sha256(raw_bytes) == expected_file_hash
+    assert compute_profile_sha256(profile_path) == expected_file_hash
+
+    loaded, loaded_hash = get_profile_with_hash("generic_inventory_v1", profiles_dir=tmp_path)
+    assert loaded == profile
+    assert loaded_hash == expected_file_hash
+
+    # Dict hashing must be key-order independent
+    reordered = {k: profile[k] for k in reversed(list(profile.keys()))}
+    assert compute_profile_sha256(profile) == compute_profile_sha256(reordered)
+    assert len(compute_profile_sha256(profile)) == 64
+
+
+def test_profile_cache_and_clear_profile_cache(tmp_path: Path) -> None:
+    profile = _minimal_generic_profile()
+    path = tmp_path / "generic_inventory_v1.json"
+    path.write_text(json.dumps(profile), encoding="utf-8")
+
+    first = load_profile("generic_inventory_v1", profiles_dir=tmp_path)
+    second = load_profile("generic_inventory_v1", profiles_dir=tmp_path)
+    assert first is second
+
+    # Mutate file on disk; cache still returns old title until cleared
+    updated = copy.deepcopy(profile)
+    updated["document_title"] = "Título atualizado"
+    path.write_text(json.dumps(updated), encoding="utf-8")
+
+    assert load_profile("generic_inventory_v1", profiles_dir=tmp_path)["document_title"] == "Planilha de contagem"
+
+    clear_profile_cache()
+    reloaded = load_profile("generic_inventory_v1", profiles_dir=tmp_path)
+    assert reloaded["document_title"] == "Título atualizado"
+
+
+def test_load_profile_raises_not_found_for_unknown_id(tmp_path: Path) -> None:
+    with pytest.raises(ProfileNotFoundError):
+        load_profile("nao_existe_v1", profiles_dir=tmp_path)
+
+
+def test_load_profile_rejects_invalid_profile_file_on_disk(tmp_path: Path) -> None:
+    bad = _minimal_generic_profile()
+    bad["validation_rules"][0]["auto_correct"] = True
+    (tmp_path / "generic_inventory_v1.json").write_text(json.dumps(bad), encoding="utf-8")
+
+    with pytest.raises(ProfileValidationError) as exc_info:
+        load_profile("generic_inventory_v1", profiles_dir=tmp_path)
+
+    assert "auto_correct" in str(exc_info.value)
+
+
+def test_rejects_invalid_column_canonical_name_and_vision_values() -> None:
+    bad_col = _minimal_generic_profile()
+    bad_col["columns"][0]["canonical_name"] = "col_lower"
+    with pytest.raises(ProfileValidationError) as exc_col:
+        validate_profile_data(bad_col)
+    assert "canonical_name" in str(exc_col.value)
+
+    bad_vision = _minimal_generic_profile()
+    bad_vision["layout"]["vision"]["margin_rotation_candidates"] = [45]
+    with pytest.raises(ProfileValidationError) as exc_vis:
+        validate_profile_data(bad_vision)
+    assert "margin_rotation_candidates[0]" in str(exc_vis.value)
