@@ -161,6 +161,8 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 
 | Achado | Resolução |
 |--------|-----------|
+| Validação e hash de perfis (`profile.schema.json`) | `profile.schema.json` (`auto_correct: const false`) + `profile_loader.py` com cache e SHA-256 (T1.3, `ab9e4a1`) |
+| **M8** Persistência de jobs e log de correções | `storage.py` com `status.json`, `result.json` atômico e `corrections.jsonl` append-only preservando `raw_value` (T1.5, `3507e46`) |
 | `/api/health` com `mock_mode` fixo e sem teste | `config.py` (pydantic-settings, `SecretStr`, falha rápida) + `test_health.py` (T1.2, `10fdcbe`) |
 | **C1** Chaves reais em texto puro | Chaves revogadas e regeneradas pelo autor; as novas estão só no `.env`. O `teste_api.py` lê `OPENROUTER_API_KEY` do ambiente. `organização.txt` e `teste_api.py` continuam no `.gitignore` |
 | `.gitignore` ignorava a si mesmo | Linha removida; regras novas: `.env.*` com `!.env.example`, `backend/data/`, `backend/models/*.onnx`, `debug_overlay_*.jpg`, `frontend/.env*`, `.ruff_cache/` |
@@ -190,7 +192,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | M2 | 🟡 | Histograma de projeção citado no TCC não está implementado | T2.10 |
 | M3 | 🟡 | Margem vertical fixa em 90° (testar 90° e 270°) | T2.8 |
 | M4 | 🟡 | Limiares *hardcoded* no `vision_grid` (mover para `layout.vision`) | T2.9 |
-| M7/M8 | 🟡 | Rotas e persistência do log de correções (ground truth) | T1.5, T1.6 |
+| M7 | 🟡 | Rotas da API para revisão e log de correções (persistência concluída na T1.5) | T1.6 |
 | M9 | 🟡 | Variante `□ \|` = 5 ausente das `tally_rules` | T1.4 |
 | M10/M11 | 🟡 | `requirements` com pacotes sem uso (`asarPy`, `cloudpickle`, `opentelemetry-api`, `scikit-learn`/`scipy` pesados); `pandas` citado mas desnecessário (usar `csv` da stdlib) | T0.4 |
 | M12 | 🟡 | Confirmar se a Cloudflare aceita `seed` e `response_format` | T3.7 |
@@ -288,9 +290,9 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | **F1 — Contratos e API** |||||
 | T1.1 ✅ | `schemas.py` conforme o doc 03 | N2 | 🛡️ INV-01, INV-10 | — |
 | T1.2 ✅ | `config.py` (pydantic-settings, falha rápida) | N1 | 🛡️ INV-11 | — |
-| T1.3 | `profile.schema.json` + `profile_loader.py` (hash) | N2 | 🛡️ INV-02, INV-04, INV-09 | — |
+| T1.3 ✅ | `profile.schema.json` + `profile_loader.py` (hash) | N2 | 🛡️ INV-02, INV-04, INV-09 | — |
 | T1.4 | Ajustes do Perfil #01 | N1 | 🛡️ INV-04 | T1.3 |
-| T1.5 | `storage.py` (`corrections.jsonl` append-only) | N2 | 🛡️ INV-01, INV-11 | — |
+| T1.5 ✅ | `storage.py` (`corrections.jsonl` append-only) | N2 | 🛡️ INV-01, INV-04, INV-11 | — |
 | T1.6 | Routers `health`, `profiles` e `documents` com fixtures | N2 | — | T1.5 |
 | T1.7 | `orchestrator.py` *stub* + `BackgroundTasks` | N2 | — | T1.5 |
 | T1.8 | CORS + limite de upload + MIME | N1 | — | T1.6 |
@@ -411,6 +413,8 @@ Sempre que uma task tocar um invariante da seção 2, seja porque a matriz 10.2 
 | 26/11/2026 | 00:20 | T0.6 / T0.7 | 🛡️ INV-05 | Frontend sem fontes/CDNs externos; README das imagens com regra LGPD; JPEG fora do git | Revisão revisor-critico (S1, APROVADO COM RESSALVAS); grep de URLs externas no frontend; commits `6e39752`, `18d1d95` |
 | 26/11/2026 | 13:03 | T1.2 | 🛡️ INV-11 | `config.py` único leitor do ambiente; segredos em `SecretStr`; falha rápida sem chave com mock desligado | `test_config.py`, `test_health.py` (33 passed); revisão S2 APROVADO; commit `10fdcbe` |
 | 26/11/2026 | 13:03 | T6.2 | 🛡️ INV-01 | `export_value` pura (`human ?? parsed ?? ""`), não lê nem muta `raw_value` | `test_csv_value_precedence.py` (teste de propriedade com prova de mutação pelo revisor); commit `5b4cbf6` |
+| 26/11/2026 | 13:41 | T1.3 | 🛡️ INV-02, INV-04, INV-09 | `profile.schema.json` com `auto_correct: const false`; `profile_loader.py` genérico e SHA-256 determinístico | `test_profile_loader.py` (31 passed, inclui rejeição de `True`, `0` e ausente); revisão S3 APROVADO; commit `ab9e4a1` |
+| 26/11/2026 | 13:41 | T1.5 | 🛡️ INV-01, INV-04, INV-11 | `storage.py` com `corrections.jsonl` append-only, `apply_cell_correction` sem mutar `raw_value`/`parsed_value` e `data_dir` via `Settings` | `test_storage.py` (18 passed, propriedade INV-01 e prefixo byte a byte); revisão S3 APROVADO; commit `3507e46` |
 
 ### 10.6 Orquestração: quem executa cada nível
 
@@ -419,7 +423,7 @@ O agente principal é o **orquestrador**: escolhe a sessão da tabela 10.3, dele
 | Nível | Subagente | Modelo | Lote por chamada |
 |:-----:|-----------|--------|------------------|
 | N1 | `executor-leve` | Flash ou Hydrogen | 3 a 5 tasks N1 |
-| N2 | `executor-medio` | Pro ou Argon | 2 ou 3 tasks da mesma fase ou módulo |
+| N2 | `executor-medio` | Neon ou Argon | 2 ou 3 tasks da mesma fase ou módulo |
 | N3 | `revisor-critico` (modo **IMPLEMENTAR**) | o mesmo do orquestrador | 1 task |
 | Gate | `revisor-critico` (modo **REVISAR**, somente leitura) | o mesmo do orquestrador | qualquer entrega com 🛡️ |
 
