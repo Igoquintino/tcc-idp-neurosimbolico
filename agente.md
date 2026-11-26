@@ -167,13 +167,16 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | Dockerfile copiava `tests/` para a imagem | `COPY ./tests` removido (em dev o diretório entra por volume) |
 | `.env.example` incompleto e sem quebra de linha final | Completo, conforme o doc 05 §6 |
 | **A1 / M5 / M6** Schemas divergentes | `schemas.py` trocado pelo contrato do doc 03 §2 (importação verificada) |
-| Sem imagens de teste | 5 imagens em `backend/docs/image/` (falta README com origem e consentimento, T0.7) |
+| Sem imagens de teste | 5 imagens em `backend/docs/image/` + README com inventário e regra LGPD (T0.7, `18d1d95`). Os JPEG **não** são versionados até checar o EXIF/GPS e o autor confirmar origem e consentimento |
+| **C2** `main.py` vazio | App FastAPI mínimo com `GET /api/health` (T0.5, `0a0cf7d`) |
+| **A6** Frontend sem manifesto | `package.json`, `index.html`, `vite.config.js`, `App.jsx` mínimo, sem recurso externo (T0.6, `6e39752`) |
+| Higiene do `auditoria_tcc.md` | Cabeçalhos, `[cite]`, árvore e `noul`/`choice`/`score` corrigidos; Log #31 (T0.8, `2394a20`) |
+| Arquivos de saneamento sem commit | Commit base `bd59b01` |
 
 ### Em aberto (por prioridade)
 
 | ID | Sev. | Achado | Task |
 |----|:----:|--------|------|
-| C2 | 🔴 | `backend/app/main.py` está **vazio**: o `uvicorn app.main:app` não sobe | T0.5 |
 | C3 | 🔴 | Sem runtime de OCR nem pesos ONNX / `download_models.py` | D1, T0.4, T3.1–T3.2 |
 | C4 | 🔴 | Contradição PP-StructureV3 × "sem PaddlePaddle" | D2, T9.5 |
 | C5 | 🔴 | `vision_grid` usa só o maior contorno: tabelas separadas somem sem aviso | T2.1, T2.2 |
@@ -181,7 +184,6 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | A3 | 🟠 | Índice de coluna desalinha quando uma faixa estreita é pulada (`row.cells[0]` ≠ coluna 0) | T2.3 |
 | A4 | 🟠 | Não existe `column_map` (`col_idx` → `canonical_name`) | T2.6 |
 | A5 | 🟠 | Avaliador de regras seguro inexistente | T4.1 |
-| A6 | 🟠 | `frontend/package.json` vazio, sem `index.html` e `vite.config.js` | T0.6 |
 | A7 | 🟠 | `.venv` em 3.13.16 × imagem 3.12.3; `requirements.txt` congelado em 3.13 | D5, T0.3, T9.1 |
 | M1 | 🟡 | Padding do recorte invade as células vizinhas | T2.7 |
 | M2 | 🟡 | Histograma de projeção citado no TCC não está implementado | T2.10 |
@@ -191,8 +193,10 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | M9 | 🟡 | Variante `□ \|` = 5 ausente das `tally_rules` | T1.4 |
 | M10/M11 | 🟡 | `requirements` com pacotes sem uso (`asarPy`, `cloudpickle`, `opentelemetry-api`, `scikit-learn`/`scipy` pesados); `pandas` citado mas desnecessário (usar `csv` da stdlib) | T0.4 |
 | M12 | 🟡 | Confirmar se a Cloudflare aceita `seed` e `response_format` | T3.7 |
-| — | 🔵 | `auditoria_tcc.md`: cabeçalhos `###`/`####` misturados, marcadores `[cite: …]`, árvore citando "TypeSafe Jev"; documentar `noul`/`choice`/`score`; reavaliar o Log #04 (o Jev aceita `image_url`) | T0.8, T5.4 |
-| — | 🔵 | `.gitignore`, `backend/.dockerignore`, `docs/` e `backend/docs/` ainda não foram commitados | commit |
+| — | 🔵 | `auditoria_tcc.md`: reavaliar o Log #04 (o Jev aceita `image_url`) | T5.4 |
+| — | 🟡 | EXIF/GPS dos JPEG de teste não verificado; origem e consentimento a confirmar pelo autor (revisão S1) | autor |
+| — | 🟡 | `/api/health` devolve `mock_mode=True` fixo; falta `test_health.py` (DoD §9) | T1.2 |
+| — | 🔵 | Ressalvas do S1: dia da semana do Log #31 (25/11 = quarta); texto de `score` (critérios ordinais) e `probabilities` do `choice`; identificadores indiretos (disciplina/grupo, mão/roupa) no README das imagens; grep de segredo com padrão `cfut_[A-Za-z0-9]{20}` | próximo lote N1 |
 
 ---
 
@@ -274,10 +278,10 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | T0.2 ✅ | Corrigir o `.gitignore` | N1 | 🛡️ INV-11 | — |
 | T0.3 | Python 3.12.3 local + recriar o `.venv` | N1 | 🛡️ INV-09 | D5 |
 | T0.4 | `requirements` prod/dev + runtime de OCR | N2 | 🛡️ INV-07, INV-08, INV-09 | D1 |
-| T0.5 | `main.py` mínimo com `/api/health` | N1 | — | — |
-| T0.6 | `package.json`, `index.html`, `vite.config.js`, `App.jsx` mínimo | N1 | — | — |
-| T0.7 | README das imagens de teste (origem, consentimento, anonimização) | N1 | 🛡️ INV-05 | — |
-| T0.8 | Higiene do `auditoria_tcc.md` + Log #31 | N1 | — | — |
+| T0.5 ✅ | `main.py` mínimo com `/api/health` | N1 | — | — |
+| T0.6 ✅ | `package.json`, `index.html`, `vite.config.js`, `App.jsx` mínimo | N1 | — | — |
+| T0.7 ✅ | README das imagens de teste (origem, consentimento, anonimização) | N1 | 🛡️ INV-05 | — |
+| T0.8 ✅ | Higiene do `auditoria_tcc.md` + Log #31 | N1 | — | — |
 | **F1 — Contratos e API** |||||
 | T1.1 ✅ | `schemas.py` conforme o doc 03 | N2 | 🛡️ INV-01, INV-10 | — |
 | T1.2 | `config.py` (pydantic-settings, falha rápida) | N1 | 🛡️ INV-11 | — |
@@ -400,7 +404,8 @@ Sempre que uma task tocar um invariante da seção 2, seja porque a matriz 10.2 
 
 | Data | Hora | Task | Invariante | O que mudou | Evidência (teste / commit) |
 |------|------|------|-----------|-------------|-----------------------------|
-| 25/11/2026 | 17:36 | T0.1 / T0.2 | 🛡️ INV-11 | Chaves rotacionadas e só no `.env`; `teste_api.py` lê do ambiente; `.gitignore` corrigido | `git check-ignore` + busca de chaves vazia (ainda sem commit) |
+| 25/11/2026 | 17:36 | T0.1 / T0.2 | 🛡️ INV-11 | Chaves rotacionadas e só no `.env`; `teste_api.py` lê do ambiente; `.gitignore` corrigido | `git check-ignore` + busca de chaves vazia; commit `bd59b01` |
+| 26/11/2026 | 00:20 | T0.6 / T0.7 | 🛡️ INV-05 | Frontend sem fontes/CDNs externos; README das imagens com regra LGPD; JPEG fora do git | Revisão revisor-critico (S1, APROVADO COM RESSALVAS); grep de URLs externas no frontend; commits `6e39752`, `18d1d95` |
 
 ### 10.6 Orquestração: quem executa cada nível
 
