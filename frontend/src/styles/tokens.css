@@ -1,0 +1,77 @@
+:root {
+  /* Cores base (Data-Dense Dashboard) */
+  --color-primary: #1E40AF;
+  --color-on-primary: #FFFFFF;
+  --color-secondary: #3B82F6;
+  --color-background: #F8FAFC;
+  --color-foreground: #0F172A;
+  --color-card: #FFFFFF;
+  --color-muted: #E9EEF6;
+  --color-muted-foreground: #475569;
+  --color-border: #CBD5E1;
+
+  /* Estados semânticos de revisão (sempre junto com ícone + texto) */
+  --state-ok-bg: #F0FDF4;
+  --state-ok-fg: #166534;
+  --state-warn-bg: #FEF3C7;
+  --state-warn-fg: #92400E;
+  --state-error-bg: #FEE2E2;
+  --state-error-fg: #991B1B;
+  --state-edited-bg: #EDE9FE;
+  --state-edited-fg: #5B21B6;
+  --state-empty-fg: #94A3B8;
+  --focus-ring: 0 0 0 3px #F59E0B;
+
+  /* Tipografia: Fira Sans (UI) + Fira Code (dados/números) */
+  --font-ui: "Fira Sans", system-ui, sans-serif;
+  --font-data: "Fira Code", ui-monospace, monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.5rem;
+
+  /* Espaçamento (escala de 4 px) e forma */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.06), 0 1px 3px rgb(15 23 42 / 0.1);
+  --transition: 150ms ease-out;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-primary: #3B82F6;
+    --color-on-primary: #FFFFFF;
+    --color-secondary: #60A5FA;
+    --color-background: #0F172A;
+    --color-foreground: #E2E8F0;
+    --color-card: #1E293B;
+    --color-muted: #334155;
+    --color-muted-foreground: #CBD5E1;
+    --color-border: #475569;
+
+    --state-ok-bg: #052E16;
+    --state-ok-fg: #86EFAC;
+    --state-warn-bg: #451A03;
+    --state-warn-fg: #FDE68A;
+    --state-error-bg: #450A0A;
+    --state-error-fg: #FECACA;
+    --state-edited-bg: #2E1065;
+    --state-edited-fg: #DDD6FE;
+    --state-empty-fg: #64748B;
+    --shadow-card: 0 1px 3px rgb(0 0 0 / 0.35);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

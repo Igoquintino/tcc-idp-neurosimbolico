@@ -1,73 +1,60 @@
-import { useEffect, useState } from 'react';
+import { FileSpreadsheet, SlidersHorizontal } from 'lucide-react';
+import { BrowserRouter, NavLink, Outlet, Route, Routes } from 'react-router-dom';
+
+import ProcessPage from './pages/ProcessPage.jsx';
+import ProfilesPage from './pages/ProfilesPage.jsx';
+import ReviewPage from './pages/ReviewPage.jsx';
+
+export function AppLayout() {
+  return (
+    <div className="app-layout">
+      <header className="topbar">
+        <div className="topbar-inner">
+          <NavLink className="topbar-brand" to="/">
+            <FileSpreadsheet size={20} aria-hidden="true" />
+            <span>IDP Neuro-Simbólico · UFOPA</span>
+          </NavLink>
+          <nav className="topbar-nav" aria-label="Navegação principal">
+            <NavLink
+              to="/"
+              end
+              className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+            >
+              Processar
+            </NavLink>
+            <NavLink
+              to="/perfis"
+              className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+            >
+              <SlidersHorizontal size={16} aria-hidden="true" />
+              Perfis
+            </NavLink>
+          </nav>
+        </div>
+      </header>
+      <main className="main-container">
+        <Outlet />
+      </main>
+    </div>
+  );
+}
+
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route element={<AppLayout />}>
+        <Route path="/" element={<ProcessPage />} />
+        <Route path="/documentos/:jobId" element={<ReviewPage />} />
+        <Route path="/perfis" element={<ProfilesPage />} />
+      </Route>
+    </Routes>
+  );
+}
 
 export default function App() {
-  const [health, setHealth] = useState(null);
-  const [error, setError] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let active = true;
-
-    fetch('/api/health')
-      .then((res) => {
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        return res.json();
-      })
-      .then((data) => {
-        if (active) {
-          setHealth(data);
-          setLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (active) {
-          setError(err.message);
-          setLoading(false);
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
   return (
-    <main className="app-shell">
-      <section className="health-card" aria-live="polite">
-        <h1>TCC IDP Neuro-Simbólico</h1>
-        <p className="subtitle">Digitalização de fichas manuscritas (HITL)</p>
-
-        {loading && <p className="status status-loading">Verificando API (/api/health)...</p>}
-
-        {error && (
-          <p className="status status-error" role="alert">
-            API indisponível: {error}
-          </p>
-        )}
-
-        {health && (
-          <dl className="status-details">
-            <div>
-              <dt>Status</dt>
-              <dd>{health.status}</dd>
-            </div>
-            <div>
-              <dt>Versão</dt>
-              <dd>{health.version}</dd>
-            </div>
-            <div>
-              <dt>Modo Mock</dt>
-              <dd>{health.mock_mode ? 'ativo' : 'desativado'}</dd>
-            </div>
-            <div>
-              <dt>OCR carregado</dt>
-              <dd>{health.ocr_loaded ? 'sim' : 'não'}</dd>
-            </div>
-          </dl>
-        )}
-      </section>
-    </main>
+    <BrowserRouter>
+      <AppRoutes />
+    </BrowserRouter>
   );
 }
