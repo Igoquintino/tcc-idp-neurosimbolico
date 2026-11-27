@@ -5,17 +5,17 @@
 
 ---
 
-## 0. Decisões que precisam ser fechadas antes do código (registrar como Log #31+)
+## 0. Decisões da auditoria (registrar como Log #31+)
 
-| ID | Pergunta | Opções | Recomendação | Bloqueia |
-|----|----------|--------|--------------|----------|
-| **D1** | Runtime de OCR local | (a) `rapidocr-onnxruntime` · (b) pesos PP-OCRv6 em ONNX + pré/pós-processamento próprio · (c) PaddleOCR completo | (a) para o MVP. Avaliar se ele aceita os pesos PP-OCRv6; se não, (b) | F3 |
-| **D2** | PP-StructureV3 | (a) remover e usar OpenCV puro + classificador de orientação ONNX · (b) manter (exige PaddlePaddle, estoura RAM) | (a), e atualizar a matriz do `pipeline_tcc.md` | F2 |
-| **D3** | Persistência | (a) arquivos JSON/JSONL em volume · (b) SQLite · (c) Postgres | (a) no MVP 1; (b) se houver histórico/multiusuário | F1 |
-| **D4** | Sync × async | (a) `BackgroundTasks` + polling · (b) síncrono · (c) fila (Celery/RQ) | (a): sem infraestrutura extra e tolera latência da VLM | F1, F7 |
-| **D5** | Versão do Python | (a) instalar 3.12.3 local (pyenv/uv) e recriar o `.venv` · (b) migrar a matriz para 3.13 | (a): mantém o que já está documentado no TCC | F0 |
-| **D6** | Granularidade do Jev | por célula · **por linha** · por bloco | por linha, só para linhas com alerta ou baixa confiança | F5 |
-| **D7** | Formato regional do CSV | `;` + vírgula decimal + BOM · `,` + ponto | `;` + BOM (Excel pt-BR abre direto) | F6 |
+| ID | Pergunta | Status | Decisão / Recomendação | Bloqueia |
+|----|----------|--------|------------------------|----------|
+| **D1** | Runtime de OCR local | ✅ Fechada (Log #32) | **Decidido (27/11/2026):** adoção do **`rapidocr-onnxruntime`** como motor de OCR local (`det`, `cls` e `rec` em ONNX, sem dependência do `paddlepaddle`). *(Opções anteriores: rapidocr-onnxruntime · pesos PP-OCRv6 em ONNX com pré/pós-processamento próprio · PaddleOCR completo.)* | ~~F0/F3~~ (desbloqueadas) |
+| **D2** | PP-StructureV3 | ⏳ Pendente | (a) remover e usar OpenCV puro + classificador de orientação ONNX · (b) manter (exige PaddlePaddle, estoura RAM). **Rec.:** (a), e atualizar a matriz do `pipeline_tcc.md` | F2 |
+| **D3** | Persistência | ⏳ Pendente | (a) arquivos JSON/JSONL em volume · (b) SQLite · (c) Postgres. **Rec.:** (a) no MVP 1; (b) se houver histórico/multiusuário | F1 |
+| **D4** | Sync × async | ⏳ Pendente | (a) `BackgroundTasks` + polling · (b) síncrono · (c) fila (Celery/RQ). **Rec.:** (a): sem infraestrutura extra e tolera latência da VLM | F1, F7 |
+| **D5** | Versão do Python | ✅ Fechada (Log #32) | **Decidido (27/11/2026):** ambiente local e `.venv` já utilizam exclusivamente **Python 3.12.3**, alinhados à imagem `python:3.12.3-slim` (`T0.3` ✅; recongelar `requirements.txt` em `T0.4`/`T9.1`). | ~~F0~~ (desbloqueada) |
+| **D6** | Granularidade do Jev | ⏳ Pendente | por célula · **por linha** · por bloco. **Rec.:** por linha, só para linhas com alerta ou baixa confiança | F5 |
+| **D7** | Formato regional do CSV | ⏳ Pendente | `;` + vírgula decimal + BOM · `,` + ponto. **Rec.:** `;` + BOM (Excel pt-BR abre direto) | F6 |
 
 ---
 
@@ -46,8 +46,8 @@ F7 (frontend) pode começar logo depois de F1 usando `MOCK_EXTERNAL_APIS=true` e
 |----|------|----------|--------------------|
 | T0.1 | **Revogar e regenerar** as 3 chaves expostas; apagá-las de `organização.txt` e `teste_api.py` | painéis OpenRouter/Cloudflare, `.env` | `grep -rE "sk-or-v1-[0-9a-f]{20}\|cfut_" --exclude=.env .` sem resultados; chaves antigas retornam 401 |
 | T0.2 | Remover `.gitignore` de dentro do `.gitignore`, acrescentar as novas regras (doc 05 §1) e commitar | `.gitignore` | `git ls-files .gitignore` lista o arquivo |
-| T0.3 | Resolver D5 (Python 3.12.3 local) e recriar o `.venv` | `.venv` | `.venv/bin/python --version` → 3.12.3 |
-| T0.4 | Separar `requirements.txt` / `requirements-dev.txt`; remover pacotes sem uso; adicionar runtime OCR (D1) | `backend/requirements*.txt` | `docker build` OK; `pip check` sem conflitos |
+| T0.3 ✅ | Resolver D5 (Python 3.12.3 local) e recriar o `.venv` | `.venv` | `.venv/bin/python --version` → `Python 3.12.3` (verificado em 27/11/2026; D5 fechada no Log #32) |
+| T0.4 | Separar `requirements.txt` / `requirements-dev.txt`; remover pacotes sem uso; adicionar `rapidocr-onnxruntime` (D1 fechada — Log #32: `det`, `cls` e `rec` em ONNX sem `paddlepaddle`) e recongelar em Python 3.12.3 | `backend/requirements*.txt` | `docker build` OK; `pip check` sem conflitos |
 | T0.5 | Substituir `main.py` por um app FastAPI mínimo com `/api/health` | `backend/app/main.py`, `config.py` | `docker compose up backend` + `curl :8000/api/health` → 200 |
 | T0.6 | Criar `package.json`, `index.html`, `vite.config.js` e um `App.jsx` mínimo | `frontend/` | `docker compose --profile full up` sobe o Vite em :5173 |
 | T0.7 | Versionar 3 a 5 imagens reais **anonimizadas** em `backend/docs/image/` (as citadas no Log #23) | `backend/docs/image/` | Imagens presentes; README com a origem e o consentimento |
@@ -87,8 +87,8 @@ F7 (frontend) pode começar logo depois de F1 usando `MOCK_EXTERNAL_APIS=true` e
 
 | ID | Task | Critério de aceite |
 |----|------|--------------------|
-| T3.1 | `download_models.py` + `models/manifest.json` com SHA-256 | Build da imagem baixa e verifica; hash errado aborta |
-| T3.2 | Wrapper OCR ONNX (singleton lazy): `read(crop) -> (text, score)` | Dígitos de teste lidos; RAM do processo < 512 MB |
+| T3.1 | `download_models.py` + `models/manifest.json` com SHA-256 dos pesos ONNX (`det`, `cls`, `rec`) usados pelo `rapidocr-onnxruntime` (D1) | Build da imagem baixa e verifica; hash errado aborta |
+| T3.2 | Wrapper OCR ONNX (`rapidocr-onnxruntime`, singleton lazy; `det`, `cls` e `rec` em ONNX sem `paddlepaddle`): `read(crop) -> (text, score)` | Dígitos de teste lidos; RAM do processo < 512 MB |
 | T3.3 | Roteador `extractors.py`: `empty → empty_default`, `ppocr_onnx`, `vlm_tally` conforme o perfil | Contadores em `ProcessingStats` batem com as células |
 | T3.4 | Cliente Cloudflare (`httpx.AsyncClient`): lote, retries, timeout e validação `VlmTallyBatch` (doc 03 §4.1) | Teste com `respx`/mock: 429 → retry; JSON inválido → `vlm_invalid_output` |
 | T3.5 | Mosaico *few-shot* (imagem de legenda das 6 notações, incluindo `□ \|`) versionado | Arquivo em `backend/profiles/assets/` referenciado pelo perfil |
@@ -177,7 +177,7 @@ F7 (frontend) pode começar logo depois de F1 usando `MOCK_EXTERNAL_APIS=true` e
 ## 3. Primeira sprint sugerida (2 semanas)
 
 1. T0.1 → T0.8 (saneamento completo)
-2. Fechar D1 a D7 com o orientador
+2. Fechar D1 a D7 com o orientador *(D1 e D5 fechadas no Log #32; D2, D3, D4, D6 e D7 ainda pendentes)*
 3. T1.1 → T1.9 (API com fixtures, de ponta a ponta)
 4. T7.1 → T7.3 em paralelo (frontend consumindo os mocks)
 5. T2.1 + T2.3 (os dois bugs de visão que causam perda silenciosa de dados)

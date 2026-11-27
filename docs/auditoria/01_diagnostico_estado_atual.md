@@ -47,6 +47,7 @@
 **C3 — Sem motor de OCR local**
 - A Etapa 3 (Rota A) exige `PP-OCRv6` via ONNX Runtime. O `onnxruntime==1.32.0` está instalado, mas faltam: (a) os pesos `.onnx` (det, rec e cls), (b) o dicionário de caracteres, (c) o pré-processamento (resize/normalize) e o pós-processamento (DB e decodificação CTC).
 - O `.gitignore` bloqueia `*.onnx` e o Dockerfile não baixa nada. Não existe nenhum script `download_models`.
+- **Atualização (Log #32, 27/11/2026 — D1 fechada):** Adotado oficialmente o **`rapidocr-onnxruntime`** como motor de OCR local (`det`, `cls` e `rec` em ONNX, sem dependência do `paddlepaddle`). A implementação segue nas tasks `T0.4` (dependências), `T3.1` (download + verificação SHA-256 dos pesos ONNX) e `T3.2` (wrapper *lazy singleton*).
 
 **C4 — Contradição PP-StructureV3 × "sem PaddlePaddle"**
 - O `pipeline_tcc.md` (Etapa 2 e matriz de versões) usa `PP-StructureV3 3.7.0` para estrutura e orientação. O Log #14 descarta o PaddlePaddle completo no container. O PP-StructureV3 é um *pipeline* do PaddleOCR que depende do PaddlePaddle.
@@ -71,7 +72,7 @@
 
 **A6 — Frontend inexistente e compose quebrado.** Com `package.json` vazio, o `docker compose --profile full up` falha.
 
-**A7 — Divergência de versão do Python.** A matriz do TCC fixa `3.12.3` "espelhando o ambiente local", mas o `.venv` e o `python3` local estão em **3.13.16**. O `requirements.txt` foi congelado num ambiente 3.13 e vai ser instalado numa imagem 3.12. Isso compromete a reprodutibilidade declarada no artigo.
+**A7 — Divergência de versão do Python.** A matriz do TCC fixa `3.12.3` "espelhando o ambiente local", mas o `.venv` e o `python3` local estão em **3.13.16**. O `requirements.txt` foi congelado num ambiente 3.13 e vai ser instalado numa imagem 3.12. Isso compromete a reprodutibilidade declarada no artigo. *(Atualização — Log #32, 27/11/2026: **D5 fechada** e `T0.3` concluída — o ambiente local e o `.venv` já operam exclusivamente em **Python 3.12.3**, em paridade com a imagem `python:3.12.3-slim`; resta apenas limpar e recongelar `backend/requirements.txt` em 3.12.3 nas tasks `T0.4` e `T9.1`.)*
 
 ### 🟡 Médios
 
@@ -110,7 +111,7 @@
 | Estrutura | PP-StructureV3 | OpenCV puro | OpenCV puro (D2) + atualizar a matriz |
 | Orientação | Automática 0/90/180/270 | Manual (`force_rotate_deg`) | Classificador ONNX + fallback por varredura das 4 rotações |
 | Cliente HTTP | Apenas `httpx` | `requests` em `main.py` e `teste_api.py` | Remover `requests` |
-| Python | 3.12.3 local e imagem | 3.13.16 local | D5 |
+| Python | 3.12.3 local e imagem | 3.13.16 no diagnóstico inicial; **3.12.3** no local e `.venv` desde 27/11/2026 | D5 fechada (Log #32, T0.3 ✅); recongelar `requirements.txt` em T0.4/T9.1 |
 | Endpoint de entrada | `POST /processar` | — | Família completa de rotas (doc 03) |
 | Rota de perfis (UI) | `/perfis` (Log #09) | — | MVP 1: só leitura; editor visual na fase 2 |
 | Empty | `empty_default: 0` | `extractor_used="empty_skip"` | `extractor_used="empty_default"` |

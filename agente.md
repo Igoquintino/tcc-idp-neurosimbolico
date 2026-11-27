@@ -18,7 +18,7 @@ Um sistema de **IDP (Intelligent Document Processing) neuro-simbólico** que dig
 | 0 | `backend/profiles/*.json` | Perfil JSON descreve o documento (colunas, regras, limiares). **Motor genérico, domínio no perfil** |
 | 1 | `app/main.py` + `routers/` | API FastAPI (upload, status, revisão, exportação) |
 | 2 | `pipeline/vision_grid.py` | OpenCV: orientação, deskew, grade, células vazias, blocos lógicos, zonas periféricas |
-| 3 | `pipeline/extractors.py` | Roteador: vazio → `empty_default`; dígitos → OCR local ONNX (`ppocr_onnx`); marcas de contagem → VLM Gemma 4 na Cloudflare (`vlm_tally`) |
+| 3 | `pipeline/extractors.py` | Roteador: vazio → `empty_default`; dígitos → OCR local ONNX via `rapidocr-onnxruntime` (`det`, `cls` e `rec` sem `paddlepaddle`, rota `ppocr_onnx`); marcas de contagem → VLM Gemma 4 na Cloudflare (`vlm_tally`) |
 | 4 | `pipeline/symbolic_filter.py` + `rule_engine.py` | Regex, Jaro-Winkler, regras do perfil. **Só alerta, nunca corrige** |
 | 5 | `pipeline/jev_decider.py` | Jev 1.14 (OpenRouter Decisions API) calibra a `confidence` só das linhas com alerta |
 | 6 | `frontend/` (React + Vite) | Revisão HITL: tabela + foto + recorte ampliado; correções viram *ground truth* |
@@ -132,8 +132,8 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 
 | Item | Valor |
 |------|-------|
-| Python | **3.12.3** na imagem (o `.venv` local ainda está em 3.13.16, ver D5) |
-| Backend | FastAPI, Pydantic 2, pydantic-settings, httpx, OpenCV headless, numpy, onnxruntime, RapidFuzz |
+| Python | **3.12.3** no ambiente local (`.venv`) e na imagem Docker (D5 fechada, Log #32) |
+| Backend | FastAPI, Pydantic 2, pydantic-settings, httpx, OpenCV headless, numpy, onnxruntime, rapidocr-onnxruntime (D1), RapidFuzz |
 | Frontend | React + Vite, Node 24.15.0, **CSS puro**, react-router-dom, lucide-react, vitest |
 | Design | *Data-Dense Dashboard*; Fira Sans (UI) + Fira Code (dados); estado de célula = ícone + cor + `aria-label` (nunca só cor) |
 | Container | `mem_limit: 512m`; compose com perfil `full` para subir o frontend |
@@ -141,17 +141,17 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 
 ---
 
-## 6. Decisões pendentes (fechar com o orientador e registrar como Log #31+)
+## 6. Decisões da auditoria (Log #31+; pendentes a fechar com o orientador)
 
-| ID | Decisão | Recomendação da auditoria |
-|----|---------|---------------------------|
-| D1 | Runtime de OCR local | `rapidocr-onnxruntime` (sem PaddlePaddle); plano B: pesos PP-OCR em ONNX com pré/pós-processamento próprios |
-| D2 | PP-StructureV3 (depende do PaddlePaddle, que o Log #14 proíbe) | Remover; OpenCV puro + classificador de orientação ONNX |
-| D3 | Persistência | Arquivos JSON/JSONL em `backend/data/` (sem banco no MVP 1) |
-| D4 | Síncrono × assíncrono | `BackgroundTasks` + polling |
-| D5 | Versão do Python | Instalar 3.12.3 local (pyenv/uv) e recriar o `.venv` |
-| D6 | Granularidade do Jev | Por linha, só para linhas com alerta ou baixa confiança |
-| D7 | Formato do CSV | `;` + BOM |
+| ID | Decisão | Status | Resolução / Recomendação da auditoria |
+|----|---------|--------|---------------------------------------|
+| D1 | Runtime de OCR local | ✅ Fechada (Log #32) | Adotado **`rapidocr-onnxruntime`** (`det`, `cls` e `rec` em ONNX, sem dependência do `paddlepaddle`) |
+| D2 | PP-StructureV3 (depende do PaddlePaddle, que o Log #14 proíbe) | ⏳ Pendente | Remover; OpenCV puro + classificador de orientação ONNX |
+| D3 | Persistência | ⏳ Pendente | Arquivos JSON/JSONL em `backend/data/` (sem banco no MVP 1) |
+| D4 | Síncrono × assíncrono | ⏳ Pendente | `BackgroundTasks` + polling |
+| D5 | Versão do Python | ✅ Fechada (Log #32) | Ambiente local (`/usr/bin/python3`) e `.venv` já utilizam exclusivamente **Python 3.12.3**, alinhados à imagem `python:3.12.3-slim` (`T0.3` ✅) |
+| D6 | Granularidade do Jev | ⏳ Pendente | Por linha, só para linhas com alerta ou baixa confiança |
+| D7 | Formato do CSV | ⏳ Pendente | `;` + BOM |
 
 ---
 
@@ -161,6 +161,8 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 
 | Achado | Resolução |
 |--------|-----------|
+| **D1** Runtime de OCR local (decisão arquitetural) | Fechada no Log #32 (`auditoria_tcc.md`): adotado **`rapidocr-onnxruntime`** (`det`, `cls` e `rec` em ONNX sem dependência do `paddlepaddle`), desbloqueando T0.4, T3.1 e T3.2 |
+| **D5 / T0.3** Alinhamento do Python local para 3.12.3 | Fechada no Log #32 (`auditoria_tcc.md`): `/usr/bin/python3` e `.venv/bin/python` verificados exclusivamente em **Python 3.12.3**, em paridade com `python:3.12.3-slim` (resta limpar/recongelar `requirements.txt` em T0.4/T9.1) |
 | **M9** Variante `□ \|` = 5 nas `tally_rules` | Movido `square_plus_stroke: 5` para `tally_rules.stroke_values` em `OVOS_INT` e adicionado em `OVOS_QUEB` no Perfil #01 (T1.4, `6fa0fb3`) |
 | CORS configurável, MIME/limite de upload e alias `/processar` | `create_app()` com `CORSMiddleware` via `Settings`, validação de MIME/formato Pillow e leitura limitada a `max_bytes + 1` (T1.8 `c22ed70`) + alias `POST /processar` (T1.9 `db63d78`) — **Fase F1 100% concluída** |
 | Base do Frontend + `ProfileSelector` e `ImageUpload` | Rotas `/`, `/documentos/:jobId`, `/perfis`, `tokens.css`, fontes Fira Sans/Fira Code em *self-host* via `@fontsource/*`, `api/client.js` (T7.1 `61b17a3`) e componentes acessíveis de perfil/upload na página inicial (T7.2 `a5a6e46`) |
@@ -184,14 +186,14 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 
 | ID | Sev. | Achado | Task |
 |----|:----:|--------|------|
-| C3 | 🔴 | Sem runtime de OCR nem pesos ONNX / `download_models.py` | D1, T0.4, T3.1–T3.2 |
+| C3 | 🔴 | `rapidocr-onnxruntime` definido (D1, Log #32), ainda pendente de instalação em `requirements.txt` + pesos ONNX / `download_models.py` | T0.4, T3.1–T3.2 |
 | C4 | 🔴 | Contradição PP-StructureV3 × "sem PaddlePaddle" | D2, T9.5 |
 | C5 | 🔴 | `vision_grid` usa só o maior contorno: tabelas separadas somem sem aviso | T2.1, T2.2 |
 | A2 | 🟠 | Sem auto-orientação nem deskew (foto a 180° falha) | T2.4, T2.5 |
 | A3 | 🟠 | Índice de coluna desalinha quando uma faixa estreita é pulada (`row.cells[0]` ≠ coluna 0) | T2.3 |
 | A4 | 🟠 | Não existe `column_map` (`col_idx` → `canonical_name`) | T2.6 |
 | A5 | 🟠 | Avaliador de regras seguro inexistente | T4.1 |
-| A7 | 🟠 | `.venv` em 3.13.16 × imagem 3.12.3; `requirements.txt` congelado em 3.13 | D5, T0.3, T9.1 |
+| A7 | 🟠 | `requirements.txt` ainda congelado no ambiente 3.13 anterior (D5/T0.3 resolvidos: local e `.venv` já operam em 3.12.3) | T0.4, T9.1 |
 | M1 | 🟡 | Padding do recorte invade as células vizinhas | T2.7 |
 | M2 | 🟡 | Histograma de projeção citado no TCC não está implementado | T2.10 |
 | M3 | 🟡 | Margem vertical fixa em 90° (testar 90° e 270°) | T2.8 |
@@ -217,7 +219,7 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 
 | Fase | Prioridade | Esforço | Itens-chave |
 |------|:----------:|:-------:|-------------|
-| F0 Saneamento | P0 | ~2 d | T0.3 Python 3.12.3 · T0.4 requirements prod/dev + OCR · **T0.5 `main.py` com `/api/health`** · T0.6 frontend mínimo · T0.7 README das imagens · T0.8 higiene do `auditoria_tcc.md` |
+| F0 Saneamento | P0 | ~2 d | T0.3 ✅ Python 3.12.3 · T0.4 requirements prod/dev + `rapidocr-onnxruntime` (D1 ✅) · **T0.5 ✅ `main.py` com `/api/health`** · T0.6 ✅ frontend mínimo · T0.7 ✅ README das imagens · T0.8 ✅ higiene do `auditoria_tcc.md` |
 | F1 Contratos/API | P1 | ~4 d | `config.py`, `profile.schema.json` + loader, `storage.py`, routers com fixtures, orchestrator *stub*, CORS e limite de upload, alias `/processar` |
 | F2 Visão | P1 | ~6 d | Múltiplas tabelas, `ink_outside_grid`, `col_idx`, orientação, deskew, `column_map`, recorte sem vizinhos, limiares do perfil |
 | F3 Extração | P1 | ~5 d | `download_models.py` + SHA-256, wrapper ONNX, roteador, cliente Cloudflare em lote, mosaico *few-shot*, teste de LGPD, mock |
@@ -284,8 +286,8 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | **F0 — Saneamento** |||||
 | T0.1 ✅ | Revogar e regenerar as chaves | N1 | 🛡️ INV-11 | — |
 | T0.2 ✅ | Corrigir o `.gitignore` | N1 | 🛡️ INV-11 | — |
-| T0.3 | Python 3.12.3 local + recriar o `.venv` | N1 | 🛡️ INV-09 | D5 |
-| T0.4 | `requirements` prod/dev + runtime de OCR | N2 | 🛡️ INV-07, INV-08, INV-09 | D1 |
+| T0.3 ✅ | Python 3.12.3 local + recriar o `.venv` | N1 | 🛡️ INV-09 | D5 ✅ (Log #32) |
+| T0.4 | `requirements` prod/dev + `rapidocr-onnxruntime` | N2 | 🛡️ INV-07, INV-08, INV-09 | D1 ✅ (Log #32) |
 | T0.5 ✅ | `main.py` mínimo com `/api/health` | N1 | — | — |
 | T0.6 ✅ | `package.json`, `index.html`, `vite.config.js`, `App.jsx` mínimo | N1 | — | — |
 | T0.7 ✅ | README das imagens de teste (origem, consentimento, anonimização) | N1 | 🛡️ INV-05 | — |
@@ -313,8 +315,8 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | T2.10 | Histograma de projeção: implementar ou documentar (M2) | N2 | — | — |
 | T2.11 | Reduzir para ~2500 px + `VisionResult` | N2 | 🛡️ INV-08 | — |
 | **F3 — Extração** |||||
-| T3.1 | `download_models.py` + manifest SHA-256 | N2 | 🛡️ INV-09 | D1 |
-| T3.2 | Wrapper OCR ONNX (*lazy singleton*) | N3 | 🛡️ INV-08 | D1, T3.1 |
+| T3.1 | `download_models.py` + manifest SHA-256 (`det`/`cls`/`rec` ONNX) | N2 | 🛡️ INV-09 | D1 ✅ (Log #32) |
+| T3.2 | Wrapper OCR ONNX (`rapidocr-onnxruntime`, *lazy singleton*) | N3 | 🛡️ INV-08 | D1 ✅ (Log #32), T3.1 |
 | T3.3 | Roteador de extratores | N2 | 🛡️ INV-01, INV-05 | T2.6, T3.2 |
 | T3.4 | Cliente Cloudflare em lote (`httpx`, retries) | N3 | 🛡️ INV-05, INV-07, INV-09 | T3.8 |
 | T3.5 | Mosaico *few-shot* versionado | N1 | 🛡️ INV-04 | — |
@@ -359,11 +361,11 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | T8.5 | Baseline manual + ChatGPT | N1 | — | — |
 | T8.6 | Custo por ficha | N1 | — | T8.2 |
 | **F9 — Deploy** |||||
-| T9.1 | Dockerfile/compose de produção + lock | N2 | 🛡️ INV-08, INV-09, INV-11 | T0.3 |
+| T9.1 | Dockerfile/compose de produção + lock | N2 | 🛡️ INV-08, INV-09, INV-11 | T0.3 ✅ |
 | T9.2 | Host gratuito + CORS | N2 | 🛡️ INV-11 | T9.1 |
 | T9.3 | CI (ruff + pytest mock + build) | N1 | 🛡️ INV-11 | — |
 | T9.4 ✅ | `README.md` raiz | N1 | — | — |
-| T9.5 | Atualizar `pipeline_tcc.md` (D1/D2, rotas, hashes) | N1 | — | D1, D2 |
+| T9.5 | Atualizar `pipeline_tcc.md` (D1/D2, rotas, hashes) | N1 | — | D1 ✅, D2 |
 
 **Contagem (73 tasks):** N1 = 31 · N2 = 31 · N3 = 11, incluindo as já concluídas.
 
@@ -389,8 +391,8 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | S6 | N2 | T7.3, T7.4, T7.5 (frontend em modo mock) | — | S4 |
 | S7 | N2 | T2.3, T2.7, T2.11 | 🛡️ INV-03, INV-05, INV-08 | — |
 | S8 | N3 | T2.1 | 🛡️ INV-03 | S7 |
-| S9 | N1 | T0.3, T9.5, T3.5, T2.9 | 🛡️ INV-09, INV-04 | D1, D2, D5 fechadas |
-| S10 | N2 | T0.4, T3.1 | 🛡️ INV-07, INV-08, INV-09 | D1 |
+| S9 | N1 | T9.5, T3.5, T2.9 *(T0.3 já ✅)* | 🛡️ INV-09, INV-04 | D1 ✅, D5 ✅; falta D2 (para T9.5) |
+| S10 | N2 | T0.4, T3.1 | 🛡️ INV-07, INV-08, INV-09 | D1 ✅ (desbloqueada) |
 | S11 | N3 | T3.2 | 🛡️ INV-08 | S10 |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
@@ -424,6 +426,7 @@ Sempre que uma task tocar um invariante da seção 2, seja porque a matriz 10.2 
 | 27/11/2026 | 13:00 | T1.8 | 🛡️ INV-08, INV-11 | `create_app()` com `CORSMiddleware` via `Settings`, validação de MIME/Pillow e leitura limitada a `max_bytes + 1` (evitando estouro de RAM) | `test_api.py` (24 passed, 123 total); revisão S5 APROVADO COM RESSALVAS; commit `c22ed70` |
 | 27/11/2026 | 13:00 | T7.1 | 🛡️ INV-05 | Fontes Fira Sans e Fira Code empacotadas em *self-host* (`@fontsource/*`), `tokens.css` e rotas React sem URLs/CDNs externos | `routing_and_lgpd.test.jsx` (5 passed) + `vite build`; revisão S5 APROVADO COM RESSALVAS; commit `61b17a3` |
 | 27/11/2026 | 13:00 | T7.2 | 🛡️ INV-12 | `ProfileSelector.jsx` e `ImageUpload.jsx` preenchidos no local sem mover nem renomear arquivos congelados | `process_upload.test.jsx` (5 passed) + `git diff --name-status`; revisão S5 APROVADO COM RESSALVAS; commit `a5a6e46` |
+| 27/11/2026 | 15:21 | T0.3 / D5 | 🛡️ INV-09, INV-12 | Registrado fechamento de D5 (ambiente local e `.venv` exclusivamente em Python 3.12.3, em paridade com `python:3.12.3-slim`) e D1 (`rapidocr-onnxruntime`: `det`, `cls` e `rec` em ONNX sem `paddlepaddle`) no Log #32, preservando a árvore congelada | `/usr/bin/python3 --version` e `.venv/bin/python --version` → `Python 3.12.3`; `git diff --name-status`; ver commit docs |
 
 ### 10.6 Orquestração: quem executa cada nível
 

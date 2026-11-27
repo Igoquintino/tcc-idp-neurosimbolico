@@ -49,13 +49,14 @@ A **especificação** (`pipeline_tcc.md` + `auditoria_tcc.md`) está madura: pre
 4. 🔴 **Contradição sobre o PP-StructureV3.** A especificação usa `PP-StructureV3`, mas o Log #14 proíbe o PaddlePaddle no container, e o PP-StructureV3 depende dele. É preciso decidir isso.
 5. 🔴 **`vision_grid.py` só pega o maior contorno da página.** Quando as tabelas estão separadas por espaço em branco (`IMG_..._110102147_HDR.jpg`), só a maior é processada e **as outras somem sem aviso**. Isso fere a premissa de fidelidade.
 
-### Decisões pendentes que precisam de você (detalhes no doc 06, seção 0)
+### Decisões da auditoria (detalhes no doc 06, seção 0)
 
-| ID | Decisão | Recomendação |
-|----|---------|--------------|
-| D1 | Runtime de OCR local | `rapidocr-onnxruntime` (ou pesos PP-OCR exportados para ONNX com pré e pós-processamento próprios), **sem** PaddlePaddle |
-| D2 | Substituto do PP-StructureV3 | OpenCV puro (já implementado), com o detector de orientação via ONNX |
-| D3 | Persistência de documentos e do log de correções | Arquivos JSON em volume (`backend/data/`), sem banco de dados no MVP 1 |
-| D4 | Processamento síncrono ou assíncrono | Assíncrono, com `job_id` e *polling*, por causa do tempo da VLM e dos limites do tier gratuito |
-| D5 | Versão do Python | Alinhar o ambiente local para **3.12.3** (hoje o `.venv` está em 3.13.16) **ou** atualizar a matriz do TCC |
-| D6 | Granularidade das chamadas ao Jev | Uma chamada por **linha** (ou bloco), com várias perguntas, em vez de uma por célula |
+| ID | Decisão | Status | Resolução / Recomendação |
+|----|---------|--------|--------------------------|
+| D1 | Runtime de OCR local | ✅ Fechada (Log #32, 27/11/2026) | Adotado **`rapidocr-onnxruntime`** como motor de OCR local (`det`, `cls` e `rec` em ONNX, **sem** dependência do `paddlepaddle`). Desbloqueia `T0.4`, `T3.1` e `T3.2` |
+| D2 | Substituto do PP-StructureV3 | ⏳ Pendente | Recomendação: OpenCV puro (já implementado), com o detector de orientação via ONNX |
+| D3 | Persistência de documentos e do log de correções | ⏳ Pendente | Recomendação: arquivos JSON em volume (`backend/data/`), sem banco de dados no MVP 1 |
+| D4 | Processamento síncrono ou assíncrono | ⏳ Pendente | Recomendação: assíncrono, com `job_id` e *polling*, por causa do tempo da VLM e dos limites do tier gratuito |
+| D5 | Versão do Python | ✅ Fechada (Log #32, 27/11/2026) | Ambiente local e `.venv` já operam exclusivamente em **Python 3.12.3**, alinhados à imagem `python:3.12.3-slim` (`T0.3` ✅; limpeza/recongelamento de `requirements.txt` em `T0.4`/`T9.1`) |
+| D6 | Granularidade das chamadas ao Jev | ⏳ Pendente | Recomendação: uma chamada por **linha** (ou bloco), com várias perguntas, em vez de uma por célula |
+| D7 | Formato regional do CSV | ⏳ Pendente | Recomendação: `;` + vírgula decimal + BOM (Excel pt-BR abre direto) |

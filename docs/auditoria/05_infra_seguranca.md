@@ -27,10 +27,10 @@ frontend/.env*
 
 ### Diagnóstico
 - ✅ Presentes e necessárias: `fastapi`, `uvicorn`, `pydantic`, `pydantic-settings`, `python-multipart` (upload), `httpx`, `opencv-python-headless`, `numpy`, `onnxruntime`, `RapidFuzz` (Jaro-Winkler), `jiwer`, `python-dotenv`, `pillow`.
-- ❌ **Faltando:** o runtime de OCR (decisão D1) e, se for usado, `jsonschema` para validar perfis.
+- ❌ **Faltando instalar (`T0.4`):** o runtime de OCR definido em **D1 (Log #32)** — **`rapidocr-onnxruntime`** (`det`, `cls` e `rec` em ONNX, sem dependência do `paddlepaddle`). *(Nota: a validação de perfis na `T1.3` foi implementada com stdlib + Pydantic, dispensando `jsonschema`.)*
 - ⚠️ **Removíveis da imagem de produção:** `requests` (ir para `requirements-dev.txt`), `asarPy`, `cloudpickle`, `opentelemetry-api` (sem uso). `jiwer` só serve à Etapa 8 e pode ir para dev.
 - ⚠️ **Peso:** `scikit-learn` + `scipy` somam cerca de 150 MB de disco e uns 80 MB de RAM no import, só para TF-IDF, que é **extensão futura**. Opções: (a) mover para dev/opcional e fazer import *lazy* dentro da função; (b) TF-IDF simples com `numpy` (umas 30 linhas).
-- ⚠️ **Congelado em Python 3.13** (o `.venv` local é 3.13.16) e instalado em imagem 3.12.3. Recongelar dentro do container (D5).
+- ⚠️ **`requirements.txt` originalmente congelado em Python 3.13:** **D5 fechada (Log #32 / `T0.3` ✅)** — o ambiente local e o `.venv` já operam exclusivamente em **Python 3.12.3**, em paridade com a imagem `python:3.12.3-slim`. Resta apenas limpar e recongelar `requirements.txt` dentro do container 3.12.3 (`T0.4` e `T9.1`).
 
 ### Proposta
 
@@ -48,9 +48,8 @@ onnxruntime==1.32.0
 RapidFuzz==3.14.6
 pillow==13.0.0
 python-dotenv==1.2.4
-# D1 — runtime OCR (escolher UM):
-# rapidocr-onnxruntime==<fixar>   # pré/pós-processamento PP-OCR pronto, sem PaddlePaddle
-# jsonschema==<fixar>             # validação de perfis (opcional)
+# D1 fechada (Log #32) — motor de OCR local (det, cls e rec em ONNX, sem paddlepaddle; fixar na T0.4):
+rapidocr-onnxruntime==<fixar>
 
 # requirements-dev.txt
 -r requirements.txt
@@ -66,9 +65,9 @@ scikit-learn==1.9.1   # se TF-IDF continuar como extensão
 
 ---
 
-## 3. Modelos ONNX (C3)
+## 3. Modelos ONNX (C3 / D1 — `rapidocr-onnxruntime`)
 
-- `backend/scripts/download_models.py` baixa os pesos de det, rec e cls (e o dicionário de caracteres) de URLs fixas, **verifica o SHA-256** contra um `models/manifest.json` versionado e grava em `backend/models/`.
+- `backend/scripts/download_models.py` baixa os pesos ONNX de `det`, `cls` e `rec` (e o dicionário de caracteres, quando aplicável) utilizados pelo **`rapidocr-onnxruntime`** (sem `paddlepaddle`) de URLs fixas, **verifica o SHA-256** contra um `models/manifest.json` versionado e grava em `backend/models/`.
 - O Dockerfile executa o script no build, numa camada separada para aproveitar o cache.
 - O `HealthResponse.ocr_loaded` e o `Provenance.ocr_models_sha256` expõem os hashes. O hash entra na tabela de versionamento do TCC.
 - Medir a RAM real com `docker stats` em uma ficha de 36 linhas (meta < 512 MB).

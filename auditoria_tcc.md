@@ -16,7 +16,7 @@ tcc-idp-neurosimbolico/
 │   │   ├── schemas.py               # Modelos Pydantic (estrutura tipada e scores de confiança)
 │   │   ├── pipeline/
 │   │   │   ├── vision_grid.py       # OpenCV + PP-StructureV3 (alinhamento, sub-tabelas, células vazias e margens)
-│   │   │   ├── extractors.py        # Roteador: PP-OCRv6 (ONNX local) vs. VLM (contagem de riscos)
+│   │   │   ├── extractors.py        # Roteador: OCR local via rapidocr-onnxruntime (det, cls e rec em ONNX) vs. VLM (contagem de riscos)
 │   │   │   ├── symbolic_filter.py   # Camada clássica: Regex, Jaro-Winkler, TF-IDF e Regras JSON (sem auto-correção)
 │   │   │   ├── jev_decider.py       # Integração Jev 1.14 via OpenRouter Decisions API (typesafe/jev-1.14) (decisão estruturada + probabilidades calibradas)
 │   │   │   └── csv_exporter.py      # Exportação determinística para CSV compatível com Excel
@@ -467,3 +467,17 @@ Na integração com o modelo `typesafe/jev-1.14` (`POST https://openrouter.ai/ap
   * **D6:** Granularidade das chamadas ao Jev (por célula vs. por linha vs. por bloco).
   * **D7:** Formato regional do CSV (`;` + BOM vs. `,` + ponto).
 * **Deletado / Descartado:** Nenhum item.
+
+---
+
+### Log #32
+* **Data:** 27/11/2026 | **Dia:** Sexta-feira | **Hora:** 15h21
+* **Status:** Fechamento das decisões **D1** (runtime de OCR local) e **D5** (versão do Python local); decisões **D2, D3, D4, D6 e D7** permanecem pendentes
+* **Acrescentado:**
+  * **Decisão D1 fechada — Runtime de OCR local:** Adoção oficial do **`rapidocr-onnxruntime`** como motor de OCR local, executando as etapas de detecção (`det`), classificação de orientação de texto (`cls`) e reconhecimento (`rec`) exclusivamente em **ONNX Runtime**, sem dependência do framework `paddlepaddle` (em conformidade com a restrição de memória RAM `< 512 MB` do Log #14, a privacidade/LGPD e a reprodutibilidade via pesos ONNX verificados por SHA-256). Desbloqueia as tasks `T0.4`, `T3.1` e `T3.2`.
+  * **Decisão D5 fechada — Versão do Python (`T0.3` concluída):** Verificado e confirmado que o ambiente local do projeto conta exclusivamente com **`Python 3.12.3`** (`/usr/bin/python3 --version` e `.venv/bin/python --version` → `Python 3.12.3`), em paridade com a imagem base `python:3.12.3-slim` fixada no Log #21 (🛡️ INV-09). A limpeza e o recongelamento de `backend/requirements.txt` em Python 3.12.3 seguem nas tasks `T0.4` e `T9.1`.
+* **Modificado:**
+  * **Comentário da árvore congelada (`extractors.py`):** Atualizado neste documento para refletir o uso de `rapidocr-onnxruntime` (`det`, `cls` e `rec` em ONNX local), preservando todos os caminhos congelados do Log #18 (🛡️ INV-12).
+  * **Documentos de auditoria e governança (`docs/auditoria/README.md`, `01`, `02`, `05`, `06` e `agente.md`):** Atualizados com o fechamento de **D1** e **D5**, marcação de `T0.3` como concluída e desbloqueio das dependências de `D1` no backlog.
+* **Decisões ainda pendentes:** **D2** (`PP-StructureV3` vs. OpenCV puro + classificador de orientação ONNX), **D3** (persistência), **D4** (síncrono vs. assíncrono), **D6** (granularidade das chamadas ao Jev) e **D7** (formato regional do CSV).
+* **Deletado / Descartado:** Qualquer dependência do framework `paddlepaddle` no runtime de OCR local; alternativa de migrar a matriz de versionamento do TCC para Python 3.13.

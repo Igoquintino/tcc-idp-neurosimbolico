@@ -46,8 +46,8 @@ tcc-idp-neurosimbolico/
 │   │   │   └── + storage.py           # persistência em arquivos JSON (D3)
 │   │   └── pipeline/
 │   │       ├── vision_grid.py         # Etapa 2
-│   │       ├── extractors.py          # Etapa 3 (roteador + PPOCR + VLM)
-│   │       ├── + ocr_onnx.py          # wrapper do PP-OCR em ONNX (det/rec/cls); opcional dentro de extractors.py
+│   │       ├── extractors.py          # Etapa 3 (roteador + RapidOCR ONNX + VLM)
+│   │       ├── + ocr_onnx.py          # wrapper do rapidocr-onnxruntime (det, cls e rec em ONNX, sem paddlepaddle); opcional dentro de extractors.py
 │   │       ├── symbolic_filter.py     # Etapa 4
 │   │       ├── + rule_engine.py       # avaliador seguro de expressões (AST whitelist)
 │   │       ├── jev_decider.py         # Etapa 5
@@ -98,7 +98,7 @@ tcc-idp-neurosimbolico/
 | `profile_loader.py` | `profile_id` | `dict` do perfil validado pelo JSON Schema | Ter regra de domínio no código |
 | `vision_grid.py` | `bytes` da imagem + perfil | `VisionResult` (imagem normalizada, `rotation_applied`, `tables[]`, `LogicalBlockCrops[]`, `column_map`) | Chamar OCR ou VLM diretamente (recebe um `col0_text_reader` injetado); dilatar traços |
 | `extractors.py` | `LogicalBlockCrops[]` + `column_map` + perfil | `RawCell[]` (`raw_value`, `extractor_used`, `extractor_confidence`, `subgroups_detected`) | Validar regras de domínio; corrigir valores |
-| `ocr_onnx.py` | recorte `np.ndarray` | `(texto, score)` | Rede |
+| `ocr_onnx.py` (`rapidocr-onnxruntime`, D1) | recorte `np.ndarray` | `(texto, score)` | Rede; depender de `paddlepaddle` |
 | `symbolic_filter.py` | `RawCell[]` + perfil | `CellResult[]` com `parsed_value` e `alerts[]`; metadados alinhados | **Alterar `raw_value`** (`auto_correct: false`) |
 | `rule_engine.py` | expressão em string + contexto da linha | `True / False / None (não avaliável)` | `eval()` / `exec()` |
 | `jev_decider.py` | linhas com alertas + metadados | `confidence` calibrada por célula + `needs_review` | Mudar valores; decidir sem o limiar do perfil |
