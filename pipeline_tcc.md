@@ -39,7 +39,7 @@ flowchart TD
     D3 -->|"Célula Preenchida (Recorte Anônimo)"| R{"🔀 Roteador por Tipo<br/>extractors.py"}
 
     %% Etapa 3: Roteamento de Extração
-    R -->|"extractor: ppocr_onnx<br/>(Dígitos / Cabeçalhos)"| E1["💻 PP-OCRv6 (tiny/small)<br/>ONNX Runtime Local (CPU / LGPD-Safe)"]
+    R -->|"extractor: ppocr_onnx<br/>(Dígitos / Cabeçalhos)"| E1["💻 RapidOCR (rapidocr-onnxruntime)<br/>det + cls + rec em ONNX Local (CPU / LGPD-Safe)"]
     R -->|"extractor: vlm_tally<br/>(Riscos e Quadrados)"| E2["☁️ Cloudflare Workers AI (via httpx)<br/>@cf/google/gemma-4-26b-a4b-it (temp=0, seed fixo)<br/>Batch Multi-Imagem + Zero Data Retention"]
 
     %% Convergência para Camada Simbólica
@@ -101,7 +101,7 @@ flowchart TD
 * **Ações executadas (projetadas para lidar com tabelas separadas, fundidas ou invertidas):**
   0. **Auto-Orientação ($0^\circ$, $90^\circ$, $180^\circ$, $270^\circ$) e *Deskew*:** Corrige fotos capturadas de cabeça para baixo (como `IMG_20261123_110341747.jpg`) ou inclinadas na prancheta. **Regra crítica:** Proibido aplicar dilatação morfológica sobre os dígitos/traços (comprovado por Carvalho et al., 2026 que piora o erro ao fundir traços cursivos).
   1. **Fatiamento Atômico Global por Linhas Horizontais e Verticais:** Em vez de procurar caixas externas de tabela (que falham quando sub-tabelas estão soldadas na mesma grade, como em `IMG_20261123_110117568_HDR.jpg`), o OpenCV mapeia todas as interseções de linhas horizontais e verticais da folha como uma matriz única sequencial `(linha_i, coluna_j)`.
-  2. **Quebra Lógica por Âncora Semântica (`block_anchor_header`):** O motor lê a Coluna $0$ de cada linha fatiada usando `PP-OCRv6` + `Jaro-Winkler`. Toda vez que identifica a âncora `"GAIOLA"`, encerra o sub-bloco anterior e inicia um novo sub-bloco lógico — funcionando tanto para $1$ tabela longa de $25$ linhas quanto para $4$ sub-tabelas coladas de $9$ linhas.
+  2. **Quebra Lógica por Âncora Semântica (`block_anchor_header`):** O motor lê a Coluna $0$ de cada linha fatiada usando OCR local via `rapidocr-onnxruntime` (`det`, `cls` e `rec` em ONNX, sem `paddlepaddle`) + `Jaro-Winkler`. Toda vez que identifica a âncora `"GAIOLA"`, encerra o sub-bloco anterior e inicia um novo sub-bloco lógico — funcionando tanto para $1$ tabela longa de $25$ linhas quanto para $4$ sub-tabelas coladas de $9$ linhas.
   3. **Extração de Zonas Periféricas e Margens (*Padding*):** Para cada sub-bloco aberto, varre a região imediatamente acima (capturando `Data:` e `Ração Fornecida:`) e a faixa da margem esquerda alinhada às coordenadas $Y$ do bloco, rotacionando-a em $90^\circ$ para ler datas escritas na vertical (`15/11/26`, `16/11/26`, `17/11/26`). Em perfis com rasuras, verifica a margem direita adjacente quando a densidade de pixels escuros indicar borrão.
   4. **Detecção de Célula Vazia e Limpeza de Bordas:** Aplica binarização de Otsu e o **Histograma de Projeção Vertical** (Santana, 2025):
 
@@ -111,7 +111,7 @@ flowchart TD
 
 ### Etapa 3 — Extração Visual Roteada (`backend/app/pipeline/extractors.py`)
 
-* **Rota A (`ppocr_onnx` — Local):** Usa **`PP-OCRv6` (`tiny` $1{,}5\text{M}$ ou `small` $7{,}7\text{M}$) via `ONNX Runtime`** na CPU para ler dígitos manuscritos (`GAIOLA`, `N_AVES`, `AVES_MORTAS`) e textos de cabeçalho/data.
+* **Rota A (`ppocr_onnx` — Local):** Usa **`rapidocr-onnxruntime`** (estágios `det`, `cls` e `rec` executados exclusivamente sobre **`ONNX Runtime`** na CPU, sem dependência do `paddlepaddle`, conforme decisão **D1 / Log #32**) para ler dígitos manuscritos (`GAIOLA`, `N_AVES`, `AVES_MORTAS`) e textos de cabeçalho/data, com pesos ONNX verificados por SHA-256.
 * **Rota B (`vlm_tally` — Seletiva em Nuvem via `httpx`):**
   * **Provedor e Modelo:** **Cloudflare Workers AI** (`https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions`), modelo fixo **`@cf/google/gemma-4-26b-a4b-it`**.
   * **Parâmetros de Execução:** `temperature: 0`, `seed` fixo, envio em lote (*batching* multi-imagem por sub-tabela) acompanhado de imagem-mosaico *few-shot* da notação de campo:
@@ -165,10 +165,11 @@ flowchart TD
 | **Runtime Backend** | Python (local e imagem `python:3.12.3-slim`) | `3.12.3` | Fixado |
 | **Runtime Frontend** | Node.js | `v24.15.0` | Fixado |
 | **Conteinerização** | Docker Engine | `29.9.3 (build 5457199)` | Fixado |
-| **OCR Local / Estrutura** | PaddleOCR (`PP-OCRv6` / `PP-StructureV3`) | `3.7.0` | Fixado |
+| **OCR Local** | `rapidocr-onnxruntime` (`det`, `cls` e `rec` em ONNX, sem `paddlepaddle` — D1 / Log #32) | *[Versão a fixar na T0.4 + SHA-256 dos pesos ONNX na T3.1]* | Decisão fechada (D1) |
+| **Estrutura / Orientação** | `OpenCV` + `PP-StructureV3` *(em revisão — decisão D2 pendente)* | `3.7.0` *(provisório — ver D2)* | Pendente (D2) |
 | **Extrator Visual de Riscos (VLM)** | Cloudflare Workers AI (`@cf/google/gemma-4-26b-a4b-it`) | `@cf/google/gemma-4-26b-a4b-it` | Fixado |
 | **Motor de Decisão (System One)** | OpenRouter Decisions API (`/api/alpha/decisions`) | `typesafe/jev-1.14` | Fixado |
-| **Bibliotecas Backend Python** | `fastapi`, `uvicorn`, `pydantic`, `httpx`, `opencv-python-headless`, `onnxruntime`, `scikit-learn`, `jiwer` | *[A congelar via `pip freeze` na instalação]* | Pronto p/ código |
+| **Bibliotecas Backend Python** | `fastapi`, `uvicorn`, `pydantic`, `httpx`, `opencv-python-headless`, `onnxruntime`, `rapidocr-onnxruntime`, `scikit-learn`, `jiwer` | *[A congelar via `pip freeze` em Python `3.12.3` (`T0.4`/`T9.1`)]* | Em consolidação |
 | **Bibliotecas Frontend JS** | `react`, `vite` | *[A congelar via `package.json` na instalação]* | Pronto p/ código |
 
 ## 5. Matriz de Decisão: Por que Cada Ferramenta (e o que Foi Descartado)
@@ -178,7 +179,7 @@ flowchart TD
 | **Frontend** | React + Vite (`Node v24.15.0`) + CSS Puro | Domínio prévio do desenvolvedor; leve; hospedagem gratuita; UX reativa para destaque de células. | Flet com *drag-and-drop* (Ferreira, 2025): inviável para tabelas densas de $33+$ linhas. |
 | **Backend & Deploy** | Python `3.12.3` + FastAPI + `httpx` + Docker `29.9.3` | Ecossistema nativo de IA/Dados; Swagger automático; cliente HTTP único (`httpx`) para Cloudflare e OpenRouter; container leve ($< 512\text{ MB}$ RAM). | Container com PyTorch/PaddlePaddle completo: estoura limite de memória de servidores gratuitos. |
 | **Segmentação de Grade** | OpenCV (`headless`) + `PP-StructureV3` + Âncora `"GAIOLA"` | Resolve fotos invertidas ($180^\circ$), tabelas separadas, tabelas fundidas e células vazias determinísticamente (Santana, 2025). | Detecção de borda externa de tabela (falha em sub-tabelas fundidas); *Faster R-CNN* ($48\%$ IoU); dilatação OpenCV (funde traços cursivos — Carvalho et al., 2026). |
-| **OCR Local** | `PP-OCRv6` (`tiny`/`small`) via `ONNX Runtime` | Alta precisão em CPU, baixíssima RAM, custo zero por requisição e conformidade total com a LGPD (dados locais). | *EasyOCR* ($89{,}76\%$ CER) e *TrOCR* ($105{,}55\%$ WER por viés em inglês — Carvalho et al., 2026). |
+| **OCR Local** | `rapidocr-onnxruntime` (`det`, `cls` e `rec` via `ONNX Runtime`, sem `paddlepaddle` — D1 / Log #32) | Alta precisão em CPU com pré/pós-processamento integrado, baixíssima RAM ($< 512\text{ MB}$), zero dependência do `paddlepaddle`, custo zero por requisição e conformidade total com a LGPD (dados locais). | Framework `paddlepaddle` completo (estoura RAM em tier gratuito); *EasyOCR* ($89{,}76\%$ CER) e *TrOCR* ($105{,}55\%$ WER por viés em inglês — Carvalho et al., 2026). |
 | **Leitura de Riscos** | `@cf/google/gemma-4-26b-a4b-it` (Cloudflare Workers AI) | Entende notação gráfica não-alfanumérica (quadrados de $1$ a $5$ lados e subgrupos horizontais) via *few-shot*; $10.000\text{ Neurons/dia}$ grátis ($300\text{ RPM}$); *Zero Data Retention* (LGPD). | CNN treinada do zero (exige milhares de amostras); Qwen 3.8 (alto gasto de tokens de raciocínio); modelos pagos. |
 | **Validação Semântica** | Regex + Jaro-Winkler + Regras JSON + TF-IDF | Milissegundos de latência, $100\%$ auditável, generalizável por JSON, sem alterar dados silenciosamente. | Correção lexical automática por dicionário (Carvalho et al., 2026): gera erros semânticos silenciosos. |
 | **Decisão & Confiança** | `typesafe/jev-1.14` via OpenRouter (`/api/alpha/decisions`) | Saída estritamente tipada ($0\%$ erro de formato) e probabilidades calibradas (*RLCD*) com custo residual e endpoint já validado. | LLM generativa pura (ex.: ChatGPT avulso): superconfiante mesmo errando e propensa a deslocar colunas vazias. |

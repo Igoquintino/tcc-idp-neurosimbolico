@@ -365,7 +365,7 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | T9.2 | Host gratuito + CORS | N2 | 🛡️ INV-11 | T9.1 |
 | T9.3 | CI (ruff + pytest mock + build) | N1 | 🛡️ INV-11 | — |
 | T9.4 ✅ | `README.md` raiz | N1 | — | — |
-| T9.5 | Atualizar `pipeline_tcc.md` (D1/D2, rotas, hashes) | N1 | — | D1 ✅, D2 |
+| T9.5 | Atualizar `pipeline_tcc.md` (D1 já aplicada; pendente D2, rotas e hashes) | N1 | — | D1 ✅, D2 |
 
 **Contagem (73 tasks):** N1 = 31 · N2 = 31 · N3 = 11, incluindo as já concluídas.
 

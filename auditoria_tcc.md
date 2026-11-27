@@ -481,3 +481,14 @@ Na integração com o modelo `typesafe/jev-1.14` (`POST https://openrouter.ai/ap
   * **Documentos de auditoria e governança (`docs/auditoria/README.md`, `01`, `02`, `05`, `06` e `agente.md`):** Atualizados com o fechamento de **D1** e **D5**, marcação de `T0.3` como concluída e desbloqueio das dependências de `D1` no backlog.
 * **Decisões ainda pendentes:** **D2** (`PP-StructureV3` vs. OpenCV puro + classificador de orientação ONNX), **D3** (persistência), **D4** (síncrono vs. assíncrono), **D6** (granularidade das chamadas ao Jev) e **D7** (formato regional do CSV).
 * **Deletado / Descartado:** Qualquer dependência do framework `paddlepaddle` no runtime de OCR local; alternativa de migrar a matriz de versionamento do TCC para Python 3.13.
+
+---
+
+### Log #33
+* **Data:** 27/11/2026 | **Dia:** Sexta-feira | **Hora:** 15h28
+* **Status:** Atualização pontual do `pipeline_tcc.md` para refletir a decisão **D1** (`rapidocr-onnxruntime`); task `T9.5` permanece aberta aguardando **D2**, rotas finais e hashes SHA-256 dos pesos ONNX
+* **Acrescentado:**
+  * **Separação explícita na Matriz Oficial de Versionamento (`pipeline_tcc.md` §4):** Linha dedicada para **OCR Local** (`rapidocr-onnxruntime` — `det`, `cls` e `rec` em ONNX sem `paddlepaddle`, versão e hashes SHA-256 a fixar em `T0.4`/`T3.1`) e linha separada para **Estrutura / Orientação** (`PP-StructureV3` mantido como provisório até fechamento de **D2**).
+* **Modificado:**
+  * **Fluxograma (§2), Etapa 2 (quebra lógica por âncora), Etapa 3 (Rota A — `ppocr_onnx`) e Matriz de Decisão (§5) do `pipeline_tcc.md`:** Atualizados de `PP-OCRv6` para `rapidocr-onnxruntime` (`det`, `cls` e `rec` via `ONNX Runtime`, sem dependência do `paddlepaddle`), e incluído `rapidocr-onnxruntime` na lista de bibliotecas Python em consolidação (`Python 3.12.3`).
+* **Deletado / Descartado:** Menções a `PP-OCRv6` como runtime direto nas seções de OCR local do `pipeline_tcc.md`.
