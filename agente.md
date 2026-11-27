@@ -165,6 +165,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | **D5 / T0.3** Alinhamento do Python local para 3.12.3 | Fechada no Log #32 (`auditoria_tcc.md`): `/usr/bin/python3` e `.venv/bin/python` verificados exclusivamente em **Python 3.12.3**, em paridade com `python:3.12.3-slim` (resta limpar/recongelar `requirements.txt` em T0.4/T9.1) |
 | **M9** Variante `□ \|` = 5 nas `tally_rules` | Movido `square_plus_stroke: 5` para `tally_rules.stroke_values` em `OVOS_INT` e adicionado em `OVOS_QUEB` no Perfil #01 (T1.4, `6fa0fb3`) |
 | CORS configurável, MIME/limite de upload e alias `/processar` | `create_app()` com `CORSMiddleware` via `Settings`, validação de MIME/formato Pillow e leitura limitada a `max_bytes + 1` (T1.8 `c22ed70`) + alias `POST /processar` (T1.9 `db63d78`) — **Fase F1 100% concluída** |
+| Workspace de revisão HITL em modo mock (`useJobPolling`, `ProcessingStatus`, `AuditTable`, `ImageViewer`) | Polling com backoff (1,5 s–5 s), 4 etapas reais e alertas acionáveis (T7.3 `5d692aa`), `AuditTable` schema-driven com 5 estados acessíveis (T7.4 `e6abfc0`) e `ImageViewer` com zoom/pan e centralização sincronizada da `crop_coordinates` em `ReviewPage` (T7.5 `8996426`) |
 | Base do Frontend + `ProfileSelector` e `ImageUpload` | Rotas `/`, `/documentos/:jobId`, `/perfis`, `tokens.css`, fontes Fira Sans/Fira Code em *self-host* via `@fontsource/*`, `api/client.js` (T7.1 `61b17a3`) e componentes acessíveis de perfil/upload na página inicial (T7.2 `a5a6e46`) |
 | **M7** Rotas da API para revisão e log de correções | `routers/health.py`, `profiles.py`, `documents.py`, `errors.py` (`ErrorResponse`) e `orchestrator.py` *stub* assíncrono com `BackgroundTasks` (T1.6 `d58fbf7`, T1.7 `6ed0868`) |
 | Validação e hash de perfis (`profile.schema.json`) | `profile.schema.json` (`auto_correct: const false`) + `profile_loader.py` com cache e SHA-256 (T1.3, `ab9e4a1`) |
@@ -206,6 +207,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | — | 🔵 | Ressalvas S2: na F9, produção exigirá `MOCK_EXTERNAL_APIS` explícito (ou padrão `false`) para não rodar simulado sem aviso (decisão do autor, 26/11); placeholder comparado com maiúsculas/minúsculas; `env_file=.env` relativo ao diretório de trabalho *(nota sobre fontes self-hosted resolvida na T7.1 `61b17a3`)* | F9 |
 | — | 🔵 | Ressalvas do S1: dia da semana do Log #31 (25/11 = quarta); texto de `score` (critérios ordinais) e `probabilities` do `choice`; identificadores indiretos (disciplina/grupo, mão/roupa) no README das imagens; grep de segredo com padrão `cfut_[A-Za-z0-9]{20}` | próximo lote N1 |
 | — | 🔵 | Ressalvas S5: parada dupla de `Tab`/foco em `.sr-only-input` e reset de rotação/`dragLeave` em `ImageUpload.jsx` (`T7.7`/F7); contraste de `--color-primary` no modo escuro/hover em `tokens.css` (F7); repasse de `force_rotation` e conversão PNG/WebP → JPEG na normalização de imagem (`T2.4`/`T2.11`) | F7 / F2 |
+| — | 🔵 | Ressalvas S6: exibir `document_alerts` e `footer_notes` em `ReviewPage.jsx` (`T7.6`/`T7.8`); listener `wheel` não-passivo opcional em `ImageViewer.jsx` (`T7.7`); mockar `fetch` no teste legado de `/documentos/:jobId` em `routing_and_lgpd.test.jsx` para silenciar aviso `act(...)` | F7 |
 
 ---
 
@@ -344,9 +346,9 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | **F7 — Frontend** |||||
 | T7.1 ✅ | Base: Vite + Router + `tokens.css` + fontes self-host | N1 | 🛡️ INV-05 | T0.6 |
 | T7.2 ✅ | `ProfileSelector` + `ImageUpload` | N1 | 🛡️ INV-12 | T7.1 |
-| T7.3 | `useJobPolling` + `ProcessingStatus` | N2 | — | T1.7 |
-| T7.4 | `AuditTable` com estados acessíveis | N2 | — | T7.3 |
-| T7.5 | `ImageViewer` com zoom e bbox sincronizada | N2 | — | T7.4 |
+| T7.3 ✅ | `useJobPolling` + `ProcessingStatus` | N2 | 🛡️ INV-05 | T1.7 |
+| T7.4 ✅ | `AuditTable` com estados acessíveis | N2 | 🛡️ INV-01, INV-04, INV-05, INV-12 | T7.3 |
+| T7.5 ✅ | `ImageViewer` com zoom e bbox sincronizada | N2 | 🛡️ INV-01, INV-04, INV-05 | T7.4 |
 | T7.6 | `CellInspector` (PATCH otimista + rollback) | N2 | 🛡️ INV-01 | T7.4 |
 | T7.7 | Navegação completa por teclado | N2 | — | T7.6 |
 | T7.8 | `ExportBar` (aprovar + baixar) | N1 | — | T6.3 |
@@ -384,11 +386,11 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | Sessão | Nível | Lote | Invariantes em jogo | Pré-condição |
 |:------:|:-----:|------|---------------------|--------------|
 | S1 | N1 | **T0.5, T0.6, T0.8, T0.7** | 🛡️ INV-05 (T0.7) | — |
-| S2 | N1 | T1.2, T3.8, T6.2, T9.4 | 🛡️ INV-11 (T1.2), INV-01 (T6.2) | — |
-| S3 | N2 | T1.3, T1.5 | 🛡️ INV-01, INV-02, INV-04, INV-09, INV-11 | — |
-| S4 | N2 | T1.6, T1.7 | — | S3 |
-| S5 | N1 | T1.4, T1.8, T1.9, T7.1, T7.2 | 🛡️ INV-04 (T1.4), INV-05 (T7.1) | S3, S4 |
-| S6 | N2 | T7.3, T7.4, T7.5 (frontend em modo mock) | — | S4 |
+| S2 | N1 | **T1.2, T3.8, T6.2, T9.4** | 🛡️ INV-11 (T1.2), INV-01 (T6.2) | — |
+| S3 | N2 | **T1.3, T1.5** | 🛡️ INV-01, INV-02, INV-04, INV-09, INV-11 | — |
+| S4 | N2 | **T1.6, T1.7** | — | S3 |
+| S5 | N1 | **T1.4, T1.8, T1.9, T7.1, T7.2** | 🛡️ INV-04 (T1.4), INV-05 (T7.1) | S3, S4 |
+| S6 | N2 | **T7.3, T7.4, T7.5** (frontend em modo mock) | 🛡️ INV-01, INV-04, INV-05, INV-12 | S4 |
 | S7 | N2 | T2.3, T2.7, T2.11 | 🛡️ INV-03, INV-05, INV-08 | — |
 | S8 | N3 | T2.1 | 🛡️ INV-03 | S7 |
 | S9 | N1 | T9.5, T3.5, T2.9 *(T0.3 já ✅)* | 🛡️ INV-09, INV-04 | D1 ✅, D5 ✅; falta D2 (para T9.5) |
@@ -427,6 +429,9 @@ Sempre que uma task tocar um invariante da seção 2, seja porque a matriz 10.2 
 | 27/11/2026 | 13:00 | T7.1 | 🛡️ INV-05 | Fontes Fira Sans e Fira Code empacotadas em *self-host* (`@fontsource/*`), `tokens.css` e rotas React sem URLs/CDNs externos | `routing_and_lgpd.test.jsx` (5 passed) + `vite build`; revisão S5 APROVADO COM RESSALVAS; commit `61b17a3` |
 | 27/11/2026 | 13:00 | T7.2 | 🛡️ INV-12 | `ProfileSelector.jsx` e `ImageUpload.jsx` preenchidos no local sem mover nem renomear arquivos congelados | `process_upload.test.jsx` (5 passed) + `git diff --name-status`; revisão S5 APROVADO COM RESSALVAS; commit `a5a6e46` |
 | 27/11/2026 | 15:21 | T0.3 / D5 | 🛡️ INV-09, INV-12 | Registrado fechamento de D5 (ambiente local e `.venv` exclusivamente em Python 3.12.3, em paridade com `python:3.12.3-slim`) e D1 (`rapidocr-onnxruntime`: `det`, `cls` e `rec` em ONNX sem `paddlepaddle`) no Log #32, preservando a árvore congelada | `/usr/bin/python3 --version` e `.venv/bin/python --version` → `Python 3.12.3`; `git diff --name-status`; ver commit docs |
+| 27/11/2026 | 16:18 | T7.3 | 🛡️ INV-05 | `useJobPolling.js` e `ProcessingStatus.jsx` consumindo apenas `/api/documents/{jobId}` e ícones locais (`lucide-react`), sem URLs externas | `routing_and_lgpd.test.jsx` + `review_s6.test.jsx` (17 passed); revisão S6 APROVADO COM RESSALVAS; commit `5d692aa` |
+| 27/11/2026 | 16:18 | T7.4 | 🛡️ INV-01, INV-04, INV-05, INV-12 | `AuditTable.jsx` preenchida no local (árvore congelada), colunas derivadas dinamicamente dos blocos sem literais de domínio e precedência de valor sem mutar `raw_value` | `review_s6.test.jsx` (`structuredClone` deep-equality + perfil sintético `AMOSTRA_ID`/`PESO_LIQ`) + `git diff --name-status`; commit `e6abfc0` |
+| 27/11/2026 | 16:18 | T7.5 | 🛡️ INV-01, INV-04, INV-05 | `ImageViewer.jsx` e `ReviewPage.jsx` integrados em modo mock usando apenas rotas relativas `/api/...`, sem mutar células nem fixar colunas de domínio | `review_s6.test.jsx` + `vite build`; revisão S6 APROVADO COM RESSALVAS; commit `8996426` |
 
 ### 10.6 Orquestração: quem executa cada nível
 
