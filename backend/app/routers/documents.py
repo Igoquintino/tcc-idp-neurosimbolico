@@ -26,6 +26,8 @@ router = APIRouter(prefix="/api/documents", tags=["documents"])
 
 _NOT_READY_STATES = frozenset({"queued", "processing", "failed"})
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9_.-]+")
+_ALLOWED_IMAGE_MIMES = frozenset({"image/jpeg", "image/jpg", "image/png", "image/webp"})
+_ALLOWED_PIL_FORMATS = frozenset({"JPEG", "PNG", "WEBP"})
 
 
 class ApproveRequest(BaseModel):
@@ -151,8 +153,16 @@ async def create_document(
             "Parâmetro 'force_rotation' deve ser 0, 90, 180 ou 270.",
         )
 
-    raw_bytes = await file.read()
+    content_type = (file.content_type or "").split(";")[0].strip().lower()
+    if content_type not in _ALLOWED_IMAGE_MIMES:
+        raise ApiError(
+            400,
+            "invalid_image",
+            "Formato de arquivo não suportado. Envie JPEG, PNG ou WebP.",
+        )
+
     max_bytes = settings.MAX_UPLOAD_MB * 1024 * 1024
+    raw_bytes = await file.read(max_bytes + 1)
     if not raw_bytes:
         raise ApiError(400, "invalid_image", "Arquivo de imagem vazio.")
     if len(raw_bytes) > max_bytes:
@@ -164,6 +174,8 @@ async def create_document(
 
     try:
         with Image.open(BytesIO(raw_bytes)) as img:
+            if (img.format or "").upper() not in _ALLOWED_PIL_FORMATS:
+                raise ValueError("Unsupported image format")
             img.verify()
     except Exception as exc:
         raise ApiError(400, "invalid_image", "Arquivo não é uma imagem válida.") from exc
@@ -287,3 +299,4 @@ def list_document_corrections(job_id: str) -> list[CorrectionLogEntry]:
         return storage.list_corrections(job_id)
     except (storage.JobNotFoundError, ValueError) as exc:
         raise ApiError(404, "job_not_found", str(exc)) from exc
+

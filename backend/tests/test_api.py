@@ -7,14 +7,18 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.config import get_settings
-from app.main import app
+from app.main import app, create_app
 from app.services import storage
 
 
-def _make_jpeg_bytes(size: tuple[int, int] = (400, 300)) -> bytes:
+def _make_image_bytes(fmt: str = "JPEG", size: tuple[int, int] = (400, 300)) -> bytes:
     buf = BytesIO()
-    Image.new("RGB", size, color=(240, 240, 240)).save(buf, format="JPEG")
+    Image.new("RGB", size, color=(240, 240, 240)).save(buf, format=fmt)
     return buf.getvalue()
+
+
+def _make_jpeg_bytes(size: tuple[int, int] = (400, 300)) -> bytes:
+    return _make_image_bytes("JPEG", size=size)
 
 
 @pytest.fixture()
@@ -383,4 +387,119 @@ def test_post_documents_accepts_force_rotation_and_export_uses_csv_delimiter(
     assert export_resp.status_code == 200
     header_line = export_resp.content.decode("utf-8-sig").splitlines()[0]
     assert header_line == "data_coleta,grupo,GAIOLA,N_AVES,OVOS_INT,OVOS_QUEB,AVES_MORTAS"
+
+
+def test_cors_default_allows_localhost_5173_and_blocks_unknown_origin(
+    api_client: TestClient,
+) -> None:
+    allowed = api_client.options(
+        "/api/documents",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert allowed.status_code == 200
+    assert allowed.headers.get("access-control-allow-origin") == "http://localhost:5173"
+
+    blocked = api_client.options(
+        "/api/documents",
+        headers={
+            "Origin": "http://malicious.example",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert "access-control-allow-origin" not in blocked.headers
+
+
+def test_cors_custom_origins_read_from_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MOCK_EXTERNAL_APIS", "true")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("CORS_ORIGINS", "https://app1.example, https://app2.example")
+    get_settings.cache_clear()
+
+    client = TestClient(create_app())
+
+    allowed = client.options(
+        "/api/documents",
+        headers={
+            "Origin": "https://app2.example",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert allowed.status_code == 200
+    assert allowed.headers.get("access-control-allow-origin") == "https://app2.example"
+
+    blocked = client.options(
+        "/api/documents",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert "access-control-allow-origin" not in blocked.headers
+
+
+def test_post_documents_20mb_payload_rejected_with_default_15mb_limit(
+    api_client: TestClient,
+) -> None:
+    payload_20mb = b"\xff\xd8\xff" + (b"0" * (20 * 1024 * 1024 - 3))
+    resp = api_client.post(
+        "/api/documents",
+        files={"file": ("enorme.jpg", payload_20mb, "image/jpeg")},
+        data={"profile_id": "zootecnia_controle_semanal_v1"},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "invalid_image"
+
+
+@pytest.mark.parametrize("mime_type", ["application/pdf", "text/plain"])
+def test_post_documents_rejects_disallowed_mime_types(
+    api_client: TestClient, mime_type: str
+) -> None:
+    resp = api_client.post(
+        "/api/documents",
+        files={"file": ("arquivo.bin", _make_jpeg_bytes(), mime_type)},
+        data={"profile_id": "zootecnia_controle_semanal_v1"},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "invalid_image"
+
+
+@pytest.mark.parametrize("declared_mime", ["image/gif", "image/png"])
+def test_post_documents_rejects_gif_even_when_disguised_as_png(
+    api_client: TestClient, declared_mime: str
+) -> None:
+    gif_bytes = _make_image_bytes("GIF", size=(100, 100))
+    resp = api_client.post(
+        "/api/documents",
+        files={"file": ("anim.gif", gif_bytes, declared_mime)},
+        data={"profile_id": "zootecnia_controle_semanal_v1"},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "invalid_image"
+
+
+@pytest.mark.parametrize(
+    ("pil_fmt", "filename", "mime_type"),
+    [
+        ("PNG", "ficha.png", "image/png"),
+        ("WEBP", "ficha.webp", "image/webp"),
+    ],
+)
+def test_post_documents_accepts_valid_png_and_webp(
+    api_client: TestClient, pil_fmt: str, filename: str, mime_type: str
+) -> None:
+    img_bytes = _make_image_bytes(pil_fmt, size=(320, 240))
+    resp = api_client.post(
+        "/api/documents",
+        files={"file": (filename, img_bytes, mime_type)},
+        data={"profile_id": "zootecnia_controle_semanal_v1"},
+    )
+    assert resp.status_code == 202
+    assert resp.json()["status"] == "queued"
+
 
