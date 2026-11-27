@@ -9,6 +9,7 @@ from app.errors import ApiError
 from app.routers import (
     documents_router,
     health_router,
+    legacy_processar_router,
     profiles_router,
 )
 from app.schemas import ErrorResponse
@@ -42,6 +43,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     application.include_router(health_router)
     application.include_router(profiles_router)
     application.include_router(documents_router)
+    application.include_router(legacy_processar_router)
     return application
 
 

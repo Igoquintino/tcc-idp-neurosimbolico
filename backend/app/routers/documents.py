@@ -23,6 +23,7 @@ from app.services import profile_loader, storage
 from app.services.orchestrator import run_pipeline_job
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
+legacy_processar_router = APIRouter(tags=["documents"])
 
 _NOT_READY_STATES = frozenset({"queued", "processing", "failed"})
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9_.-]+")
@@ -299,4 +300,28 @@ def list_document_corrections(job_id: str) -> list[CorrectionLogEntry]:
         return storage.list_corrections(job_id)
     except (storage.JobNotFoundError, ValueError) as exc:
         raise ApiError(404, "job_not_found", str(exc)) from exc
+
+
+@legacy_processar_router.post("/processar", status_code=202, response_model=JobCreated)
+@legacy_processar_router.post(
+    "/api/processar",
+    status_code=202,
+    response_model=JobCreated,
+    include_in_schema=False,
+)
+async def legacy_processar(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    profile_id: str = Form(...),
+    force_rotation: Optional[int] = Form(default=None),
+    settings: Settings = Depends(get_settings),
+) -> JobCreated:
+    """Alias legado para `POST /api/documents`."""
+    return await create_document(
+        background_tasks=background_tasks,
+        file=file,
+        profile_id=profile_id,
+        force_rotation=force_rotation,
+        settings=settings,
+    )
 
