@@ -83,11 +83,11 @@
           "2_sides": 2,
           "3_sides": 3,
           "closed_square": 4,
-          "square_with_diagonal": 5
+          "square_with_diagonal": 5,
+          "square_plus_stroke": 5
         },
         "sum_horizontal_subgroups": true,
-        "flag_if_subgroups_gte": 3,
-        "square_plus_stroke": 5
+        "flag_if_subgroups_gte": 3
       },
       "empty_default": 0
     },
@@ -106,7 +106,8 @@
           "2_sides": 2,
           "3_sides": 3,
           "closed_square": 4,
-          "square_with_diagonal": 5
+          "square_with_diagonal": 5,
+          "square_plus_stroke": 5
         },
         "sum_horizontal_subgroups": true
       },

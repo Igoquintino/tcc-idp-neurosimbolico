@@ -319,3 +319,36 @@ def test_rejects_invalid_column_canonical_name_and_vision_values() -> None:
     with pytest.raises(ProfileValidationError) as exc_vis:
         validate_profile_data(bad_vision)
     assert "margin_rotation_candidates[0]" in str(exc_vis.value)
+
+
+def test_profile_01_has_all_t14_adjustments() -> None:
+    profile = load_profile("zootecnia_controle_semanal_v1", profiles_dir=PROFILES_DIR)
+
+    assert profile["schema_version"] == "1.0"
+    assert profile["layout"]["vision"] == {
+        "empty_ink_threshold": 0.01,
+        "min_cell_px": 12,
+        "multi_table_min_area_ratio": 0.05,
+        "margin_rotation_candidates": [90, 270],
+    }
+
+    cols = {col["canonical_name"]: col for col in profile["columns"]}
+    assert cols["GAIOLA"]["regex"] == r"^\d{1,3}$"
+    assert cols["GAIOLA"]["required"] is True
+    assert cols["N_AVES"]["range"] == {"min": 0, "max": 20}
+    assert cols["N_AVES"]["required"] is True
+
+    ovos_int_tally = cols["OVOS_INT"]["tally_rules"]
+    assert ovos_int_tally["stroke_values"]["square_plus_stroke"] == 5
+    assert "square_plus_stroke" not in ovos_int_tally
+
+    ovos_queb_tally = cols["OVOS_QUEB"]["tally_rules"]
+    assert ovos_queb_tally["stroke_values"]["square_plus_stroke"] == 5
+
+    assert cols["AVES_MORTAS"]["required"] is False
+    assert profile["jev"] == {
+        "enabled": True,
+        "granularity": "row",
+        "question_templates": ["value_plausible", "column_consistent"],
+    }
+
