@@ -155,12 +155,15 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 
 ---
 
-## 7. Status dos achados da auditoria (atualizado em 25/11/2026)
+## 7. Status dos achados da auditoria (atualizado em 27/11/2026)
 
 ### Resolvidos
 
 | Achado | Resolução |
 |--------|-----------|
+| **M9** Variante `□ \|` = 5 nas `tally_rules` | Movido `square_plus_stroke: 5` para `tally_rules.stroke_values` em `OVOS_INT` e adicionado em `OVOS_QUEB` no Perfil #01 (T1.4, `6fa0fb3`) |
+| CORS configurável, MIME/limite de upload e alias `/processar` | `create_app()` com `CORSMiddleware` via `Settings`, validação de MIME/formato Pillow e leitura limitada a `max_bytes + 1` (T1.8 `c22ed70`) + alias `POST /processar` (T1.9 `db63d78`) — **Fase F1 100% concluída** |
+| Base do Frontend + `ProfileSelector` e `ImageUpload` | Rotas `/`, `/documentos/:jobId`, `/perfis`, `tokens.css`, fontes Fira Sans/Fira Code em *self-host* via `@fontsource/*`, `api/client.js` (T7.1 `61b17a3`) e componentes acessíveis de perfil/upload na página inicial (T7.2 `a5a6e46`) |
 | **M7** Rotas da API para revisão e log de correções | `routers/health.py`, `profiles.py`, `documents.py`, `errors.py` (`ErrorResponse`) e `orchestrator.py` *stub* assíncrono com `BackgroundTasks` (T1.6 `d58fbf7`, T1.7 `6ed0868`) |
 | Validação e hash de perfis (`profile.schema.json`) | `profile.schema.json` (`auto_correct: const false`) + `profile_loader.py` com cache e SHA-256 (T1.3, `ab9e4a1`) |
 | **M8** Persistência de jobs e log de correções | `storage.py` com `status.json`, `result.json` atômico e `corrections.jsonl` append-only preservando `raw_value` (T1.5, `3507e46`) |
@@ -193,14 +196,14 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | M2 | 🟡 | Histograma de projeção citado no TCC não está implementado | T2.10 |
 | M3 | 🟡 | Margem vertical fixa em 90° (testar 90° e 270°) | T2.8 |
 | M4 | 🟡 | Limiares *hardcoded* no `vision_grid` (mover para `layout.vision`) | T2.9 |
-| M9 | 🟡 | Variante `□ \|` = 5 ausente das `tally_rules` | T1.4 |
 | M10/M11 | 🟡 | `requirements` com pacotes sem uso (`asarPy`, `cloudpickle`, `opentelemetry-api`, `scikit-learn`/`scipy` pesados); `pandas` citado mas desnecessário (usar `csv` da stdlib) | T0.4 |
 | M12 | 🟡 | Confirmar se a Cloudflare aceita `seed` e `response_format` | T3.7 |
 | — | 🔵 | `auditoria_tcc.md`: reavaliar o Log #04 (o Jev aceita `image_url`) | T5.4 |
 | — | 🟡 | EXIF/GPS dos JPEG de teste não verificado; origem e consentimento a confirmar pelo autor (revisão S1) | autor |
 | — | 🟡 | Fixtures do mock em `backend/tests/fixtures` (fora da imagem Docker): exigência do volume `./backend/tests:/app/tests` documentada; caminho configurável no `config.py` agendado para a F9 (decisão do autor, 26/11) | F9 |
-| — | 🔵 | Ressalvas S2: na F9, produção exigirá `MOCK_EXTERNAL_APIS` explícito (ou padrão `false`) para não rodar simulado sem aviso (decisão do autor, 26/11); placeholder comparado com maiúsculas/minúsculas; `env_file=.env` relativo ao diretório de trabalho; README cita fontes self-hosted (hoje são fontes de sistema) | F9 / F7 |
+| — | 🔵 | Ressalvas S2: na F9, produção exigirá `MOCK_EXTERNAL_APIS` explícito (ou padrão `false`) para não rodar simulado sem aviso (decisão do autor, 26/11); placeholder comparado com maiúsculas/minúsculas; `env_file=.env` relativo ao diretório de trabalho *(nota sobre fontes self-hosted resolvida na T7.1 `61b17a3`)* | F9 |
 | — | 🔵 | Ressalvas do S1: dia da semana do Log #31 (25/11 = quarta); texto de `score` (critérios ordinais) e `probabilities` do `choice`; identificadores indiretos (disciplina/grupo, mão/roupa) no README das imagens; grep de segredo com padrão `cfut_[A-Za-z0-9]{20}` | próximo lote N1 |
+| — | 🔵 | Ressalvas S5: parada dupla de `Tab`/foco em `.sr-only-input` e reset de rotação/`dragLeave` em `ImageUpload.jsx` (`T7.7`/F7); contraste de `--color-primary` no modo escuro/hover em `tokens.css` (F7); repasse de `force_rotation` e conversão PNG/WebP → JPEG na normalização de imagem (`T2.4`/`T2.11`) | F7 / F2 |
 
 ---
 
@@ -291,12 +294,12 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | T1.1 ✅ | `schemas.py` conforme o doc 03 | N2 | 🛡️ INV-01, INV-10 | — |
 | T1.2 ✅ | `config.py` (pydantic-settings, falha rápida) | N1 | 🛡️ INV-11 | — |
 | T1.3 ✅ | `profile.schema.json` + `profile_loader.py` (hash) | N2 | 🛡️ INV-02, INV-04, INV-09 | — |
-| T1.4 | Ajustes do Perfil #01 | N1 | 🛡️ INV-04 | T1.3 |
+| T1.4 ✅ | Ajustes do Perfil #01 | N1 | 🛡️ INV-04 | T1.3 |
 | T1.5 ✅ | `storage.py` (`corrections.jsonl` append-only) | N2 | 🛡️ INV-01, INV-04, INV-11 | — |
 | T1.6 ✅ | Routers `health`, `profiles` e `documents` com fixtures | N2 | 🛡️ INV-01, INV-04, INV-11 | T1.5 |
 | T1.7 ✅ | `orchestrator.py` *stub* + `BackgroundTasks` | N2 | 🛡️ INV-04, INV-09, INV-10, INV-11 | T1.5 |
-| T1.8 | CORS + limite de upload + MIME | N1 | — | T1.6 |
-| T1.9 | Alias `POST /processar` | N1 | — | T1.6 |
+| T1.8 ✅ | CORS + limite de upload + MIME | N1 | 🛡️ INV-08, INV-11 | T1.6 |
+| T1.9 ✅ | Alias `POST /processar` | N1 | — | T1.6 |
 | **F2 — Visão** |||||
 | T2.1 | Múltiplas tabelas (C5) | N3 | 🛡️ INV-03 | — |
 | T2.2 | Alerta `ink_outside_grid` | N2 | 🛡️ INV-03, INV-10 | T2.1 |
@@ -337,8 +340,8 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | T6.2 ✅ | Precedência `human_value ?? parsed_value` | N1 | 🛡️ INV-01 | — |
 | T6.3 | Rota `/export` com `Content-Disposition` | N1 | — | T6.1, T1.6 |
 | **F7 — Frontend** |||||
-| T7.1 | Base: Vite + Router + `tokens.css` + fontes self-host | N1 | 🛡️ INV-05 | T0.6 |
-| T7.2 | `ProfileSelector` + `ImageUpload` | N1 | — | T7.1 |
+| T7.1 ✅ | Base: Vite + Router + `tokens.css` + fontes self-host | N1 | 🛡️ INV-05 | T0.6 |
+| T7.2 ✅ | `ProfileSelector` + `ImageUpload` | N1 | 🛡️ INV-12 | T7.1 |
 | T7.3 | `useJobPolling` + `ProcessingStatus` | N2 | — | T1.7 |
 | T7.4 | `AuditTable` com estados acessíveis | N2 | — | T7.3 |
 | T7.5 | `ImageViewer` com zoom e bbox sincronizada | N2 | — | T7.4 |
@@ -417,6 +420,10 @@ Sempre que uma task tocar um invariante da seção 2, seja porque a matriz 10.2 
 | 26/11/2026 | 13:41 | T1.5 | 🛡️ INV-01, INV-04, INV-11 | `storage.py` com `corrections.jsonl` append-only, `apply_cell_correction` sem mutar `raw_value`/`parsed_value` e `data_dir` via `Settings` | `test_storage.py` (18 passed, propriedade INV-01 e prefixo byte a byte); revisão S3 APROVADO; commit `3507e46` |
 | 26/11/2026 | 14:04 | T1.7 | 🛡️ INV-04, INV-09, INV-10, INV-11 | `orchestrator.py` *stub* assíncrono schema-driven com `compute_needs_review`, `Alert.source` válido e `Provenance` completo | `test_orchestrator.py` (13 passed); revisão S4 APROVADO COM RESSALVAS; commit `6ed0868` |
 | 26/11/2026 | 14:04 | T1.6 | 🛡️ INV-01, INV-04, INV-11 | Routers `health`, `profiles` e `documents` com `ErrorResponse`, `PATCH` preservando `raw_value` e `export` usando `export_value` | `test_api.py` (15 passed, 110 total); revisão S4 APROVADO COM RESSALVAS; commit `d58fbf7` |
+| 27/11/2026 | 13:00 | T1.4 | 🛡️ INV-04 | Ajustes do Perfil #01 (`square_plus_stroke: 5` em `stroke_values` de `OVOS_INT` e `OVOS_QUEB`, `vision`, `regex`, `range`, `required`, `jev`) validados sem literais de domínio no motor | `test_profile_loader.py` (32 passed); revisão S5 APROVADO COM RESSALVAS; commit `6fa0fb3` |
+| 27/11/2026 | 13:00 | T1.8 | 🛡️ INV-08, INV-11 | `create_app()` com `CORSMiddleware` via `Settings`, validação de MIME/Pillow e leitura limitada a `max_bytes + 1` (evitando estouro de RAM) | `test_api.py` (24 passed, 123 total); revisão S5 APROVADO COM RESSALVAS; commit `c22ed70` |
+| 27/11/2026 | 13:00 | T7.1 | 🛡️ INV-05 | Fontes Fira Sans e Fira Code empacotadas em *self-host* (`@fontsource/*`), `tokens.css` e rotas React sem URLs/CDNs externos | `routing_and_lgpd.test.jsx` (5 passed) + `vite build`; revisão S5 APROVADO COM RESSALVAS; commit `61b17a3` |
+| 27/11/2026 | 13:00 | T7.2 | 🛡️ INV-12 | `ProfileSelector.jsx` e `ImageUpload.jsx` preenchidos no local sem mover nem renomear arquivos congelados | `process_upload.test.jsx` (5 passed) + `git diff --name-status`; revisão S5 APROVADO COM RESSALVAS; commit `a5a6e46` |
 
 ### 10.6 Orquestração: quem executa cada nível
 
