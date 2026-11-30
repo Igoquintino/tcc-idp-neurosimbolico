@@ -56,7 +56,24 @@ describe('T7.1 — Roteamento, API client e LGPD (INV-05)', () => {
     expect(await screen.findByLabelText(/tipo de ficha/i)).toBeInTheDocument();
   });
 
-  it('renderiza a rota /documentos/:jobId exibindo o jobId e link voltar', () => {
+  it('renderiza a rota /documentos/:jobId exibindo o jobId e link voltar', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          job_id: 'job-teste-1',
+          status: 'failed',
+          stage: 'vision',
+          progress: 0.25,
+          error: 'Falha simulada em teste de roteamento',
+          result: null,
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      )
+    );
+
     render(
       <MemoryRouter initialEntries={['/documentos/job-teste-1']}>
         <AppRoutes />
@@ -65,9 +82,19 @@ describe('T7.1 — Roteamento, API client e LGPD (INV-05)', () => {
 
     expect(screen.getByText(/job-teste-1/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /voltar/i })).toHaveAttribute('href', '/');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Falha simulada em teste de roteamento'
+    );
   });
 
-  it('renderiza a rota /perfis exibindo cabeçalho de perfis', () => {
+  it('renderiza a rota /perfis exibindo cabeçalho de perfis', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
     render(
       <MemoryRouter initialEntries={['/perfis']}>
         <AppRoutes />
@@ -75,6 +102,9 @@ describe('T7.1 — Roteamento, API client e LGPD (INV-05)', () => {
     );
 
     expect(screen.getByRole('heading', { name: /perfis/i })).toBeInTheDocument();
+    expect(
+      await screen.findByText(/nenhum perfil de documento cadastrado/i)
+    ).toBeInTheDocument();
   });
 
   it('api/client.js: getProfiles, createJob, ApiClientError e builders de URL', async () => {
