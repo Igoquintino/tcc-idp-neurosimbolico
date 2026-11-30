@@ -38,7 +38,13 @@
       "margin_rotation_candidates": [
         90,
         270
-      ]
+      ],
+      "cell_padding_px": 3,
+      "max_long_edge_px": 2500,
+      "row_projection_ratio_threshold": 0.35,
+      "col_projection_ratio_threshold": 0.30,
+      "ink_inner_margin_ratio": 0.12,
+      "ink_min_std_dev": 12.0
     }
   },
   "columns": [
@@ -87,7 +93,8 @@
           "square_plus_stroke": 5
         },
         "sum_horizontal_subgroups": true,
-        "flag_if_subgroups_gte": 3
+        "flag_if_subgroups_gte": 3,
+        "few_shot_mosaic_path": "profiles/assets/tally_few_shot_v1.png"
       },
       "empty_default": 0
     },
@@ -109,7 +116,8 @@
           "square_with_diagonal": 5,
           "square_plus_stroke": 5
         },
-        "sum_horizontal_subgroups": true
+        "sum_horizontal_subgroups": true,
+        "few_shot_mosaic_path": "profiles/assets/tally_few_shot_v1.png"
       },
       "empty_default": 0
     },

@@ -325,12 +325,13 @@ def test_profile_01_has_all_t14_adjustments() -> None:
     profile = load_profile("zootecnia_controle_semanal_v1", profiles_dir=PROFILES_DIR)
 
     assert profile["schema_version"] == "1.0"
-    assert profile["layout"]["vision"] == {
+    for key, expected_val in {
         "empty_ink_threshold": 0.01,
         "min_cell_px": 12,
         "multi_table_min_area_ratio": 0.05,
         "margin_rotation_candidates": [90, 270],
-    }
+    }.items():
+        assert profile["layout"]["vision"][key] == expected_val
 
     cols = {col["canonical_name"]: col for col in profile["columns"]}
     assert cols["GAIOLA"]["regex"] == r"^\d{1,3}$"
@@ -351,4 +352,129 @@ def test_profile_01_has_all_t14_adjustments() -> None:
         "granularity": "row",
         "question_templates": ["value_plausible", "column_consistent"],
     }
+
+
+def test_vision_thresholds_schema_validation_and_profile_01_t2_9() -> None:
+    profile = load_profile("zootecnia_controle_semanal_v1", profiles_dir=PROFILES_DIR)
+    assert profile["layout"]["vision"] == {
+        "empty_ink_threshold": 0.01,
+        "min_cell_px": 12,
+        "multi_table_min_area_ratio": 0.05,
+        "margin_rotation_candidates": [90, 270],
+        "cell_padding_px": 3,
+        "max_long_edge_px": 2500,
+        "row_projection_ratio_threshold": 0.35,
+        "col_projection_ratio_threshold": 0.30,
+        "ink_inner_margin_ratio": 0.12,
+        "ink_min_std_dev": 12.0,
+    }
+
+    valid = _minimal_generic_profile()
+    valid["layout"]["vision"].update(
+        {
+            "cell_padding_px": 4,
+            "max_long_edge_px": 2000,
+            "row_projection_ratio_threshold": 0.4,
+            "col_projection_ratio_threshold": 0.25,
+            "ink_inner_margin_ratio": 0.15,
+            "ink_min_std_dev": 8.0,
+        }
+    )
+    validate_profile_data(valid)
+
+    invalid_vision_cases = [
+        ("cell_padding_px", -1),
+        ("max_long_edge_px", 99),
+        ("row_projection_ratio_threshold", 0.0),
+        ("row_projection_ratio_threshold", 1.1),
+        ("col_projection_ratio_threshold", 0.0),
+        ("col_projection_ratio_threshold", 1.1),
+        ("ink_inner_margin_ratio", -0.01),
+        ("ink_inner_margin_ratio", 0.5),
+        ("ink_min_std_dev", -1.0),
+    ]
+    for key, bad_val in invalid_vision_cases:
+        bad = _minimal_generic_profile()
+        bad["layout"]["vision"][key] = bad_val
+        with pytest.raises(ProfileValidationError) as exc_info:
+            validate_profile_data(bad)
+        assert key in str(exc_info.value)
+
+
+def test_few_shot_mosaic_asset_and_profile_reference_t3_5() -> None:
+    """INV-04 / T3.5: mosaico few-shot das 6 notações versionado e referenciado em tally_rules."""
+    import cv2
+    import numpy as np
+
+    from app.pipeline.tally_mosaic import (
+        DEFAULT_TALLY_MOSAIC_PATH,
+        generate_tally_few_shot_mosaic,
+    )
+
+    # 1. Schema rejeita few_shot_mosaic_path vazio ou propriedade desconhecida em tally_rules
+    bad_empty_path = _minimal_generic_profile()
+    bad_empty_path["columns"][1]["tally_rules"]["few_shot_mosaic_path"] = ""
+    with pytest.raises(ProfileValidationError) as exc_empty:
+        validate_profile_data(bad_empty_path)
+    assert "few_shot_mosaic_path" in str(exc_empty.value)
+
+    bad_unknown = _minimal_generic_profile()
+    bad_unknown["columns"][1]["tally_rules"]["extra_unknown_key"] = 1
+    with pytest.raises(ProfileValidationError) as exc_unk:
+        validate_profile_data(bad_unknown)
+    assert "extra_unknown_key" in str(exc_unk.value)
+
+    # 2. Perfil #01 referencia o mosaico versionado em todas as colunas vlm_tally
+    profile = load_profile("zootecnia_controle_semanal_v1", profiles_dir=PROFILES_DIR)
+    vlm_cols = [c for c in profile["columns"] if c["extractor"] == "vlm_tally"]
+    assert {c["canonical_name"] for c in vlm_cols} == {"OVOS_INT", "OVOS_QUEB"}
+    for col in vlm_cols:
+        rel_path = col["tally_rules"]["few_shot_mosaic_path"]
+        assert rel_path == "profiles/assets/tally_few_shot_v1.png"
+        resolved = (BACKEND_DIR / rel_path).resolve()
+        assert resolved == DEFAULT_TALLY_MOSAIC_PATH.resolve()
+        assert resolved.is_file()
+
+    # 3. Asset PNG válido, decodificável e determinístico
+    raw_bytes = DEFAULT_TALLY_MOSAIC_PATH.read_bytes()
+    assert raw_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+
+    decoded = cv2.imdecode(np.frombuffer(raw_bytes, np.uint8), cv2.IMREAD_COLOR)
+    imread_img = cv2.imread(str(DEFAULT_TALLY_MOSAIC_PATH), cv2.IMREAD_COLOR)
+    assert decoded is not None and imread_img is not None
+    assert np.array_equal(decoded, imread_img)
+    height, width = decoded.shape[:2]
+    assert width == 720 and height == 160
+
+    generated_1 = generate_tally_few_shot_mosaic()
+    generated_2 = generate_tally_few_shot_mosaic()
+    assert np.array_equal(generated_1, generated_2)
+    assert np.array_equal(decoded, generated_1)
+
+    # 4. 6 quadros distintos com tinta desenhada (incluindo 6º quadro □ | = 5)
+    panel_w = width // 6
+    glyph_panels = []
+    for idx in range(6):
+        x1 = idx * panel_w + 6
+        x2 = (idx + 1) * panel_w - 6
+        glyph_roi = decoded[18:100, x1:x2]
+        gray = cv2.cvtColor(glyph_roi, cv2.COLOR_BGR2GRAY)
+        ink_pixels = int(np.count_nonzero(gray < 120))
+        assert ink_pixels > 50, f"Quadro {idx + 1} sem desenho legível"
+        glyph_panels.append(glyph_roi)
+
+    for i in range(6):
+        for j in range(i + 1, 6):
+            assert not np.array_equal(glyph_panels[i], glyph_panels[j]), (
+                f"Quadros {i + 1} e {j + 1} não devem ser idênticos"
+            )
+
+    # 6º quadro (□ |) tem tanto o quadrado à esquerda quanto o traço à direita separados
+    sixth = glyph_panels[5]
+    sixth_gray = cv2.cvtColor(sixth, cv2.COLOR_BGR2GRAY)
+    mid_x = sixth_gray.shape[1] // 2 + 12
+    assert np.count_nonzero(sixth_gray[:, :mid_x] < 120) > 100
+    assert np.count_nonzero(sixth_gray[:, mid_x:] < 120) > 40
+
+
 

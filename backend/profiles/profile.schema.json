@@ -128,6 +128,33 @@
                 "type": "integer",
                 "enum": [0, 90, 180, 270]
               }
+            },
+            "cell_padding_px": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_long_edge_px": {
+              "type": "integer",
+              "minimum": 100
+            },
+            "row_projection_ratio_threshold": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 1.0
+            },
+            "col_projection_ratio_threshold": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 1.0
+            },
+            "ink_inner_margin_ratio": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 0.45
+            },
+            "ink_min_std_dev": {
+              "type": "number",
+              "minimum": 0.0
             }
           }
         }
@@ -198,7 +225,24 @@
             }
           },
           "tally_rules": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "stroke_values": {
+                "type": "object"
+              },
+              "sum_horizontal_subgroups": {
+                "type": "boolean"
+              },
+              "flag_if_subgroups_gte": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "few_shot_mosaic_path": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           }
         }
       }
