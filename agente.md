@@ -236,7 +236,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T2.6 | `column_map` por Jaro-Winkler no cabeçalho (A4) | N3 | 🛡️ INV-03, INV-04 | T2.3, T3.2 |
 | T2.7 ✅ | Recorte sem invadir células vizinhas (M1) | N2 | 🛡️ INV-05 | — |
 | T2.8 | Margem vertical 90°/270° (M3) | N2 | 🛡️ INV-05 | T3.2 |
-| T2.9 | Limiares de `profile.layout.vision` (M4) | N1 | 🛡️ INV-04 | T1.4 |
+| T2.9 ✅ | Limiares de `profile.layout.vision` (M4) | N1 | 🛡️ INV-04, INV-05, INV-08 | T1.4 |
 | T2.10 | Histograma de projeção: implementar ou documentar (M2) | N2 | — | — |
 | T2.11 ✅ | Reduzir para ~2500 px + `VisionResult` | N2 | 🛡️ INV-08, INV-11 | — |
 | **F3 — Extração** |||||
@@ -244,7 +244,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T3.2 | Wrapper OCR ONNX (`rapidocr-onnxruntime`, *lazy singleton*) | N3 | 🛡️ INV-08 | D1 ✅ (Log #32), T3.1 |
 | T3.3 | Roteador de extratores | N2 | 🛡️ INV-01, INV-05 | T2.6, T3.2 |
 | T3.4 | Cliente Cloudflare em lote (`httpx`, retries) | N3 | 🛡️ INV-05, INV-07, INV-09 | T3.8 |
-| T3.5 | Mosaico *few-shot* versionado | N1 | 🛡️ INV-04 | — |
+| T3.5 ✅ | Mosaico *few-shot* versionado | N1 | 🛡️ INV-04 | — |
 | T3.6 | Teste de LGPD (nada periférico vai para a nuvem) | N2 | 🛡️ INV-05 | T3.3 |
 | T3.7 | Confirmar `seed` e `response_format` na Cloudflare | N1 | 🛡️ INV-09 | chave real (autor) |
 | T3.8 ✅ | Modo mock com fixtures determinísticas | N1 | — | — |
@@ -275,7 +275,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T7.6 | `CellInspector` (PATCH otimista + rollback) | N2 | 🛡️ INV-01 | T7.4 |
 | T7.7 | Navegação completa por teclado | N2 | — | T7.6 |
 | T7.8 | `ExportBar` (aprovar + baixar) | N1 | — | T6.3 |
-| T7.9 | `/perfis` somente leitura | N1 | — | T7.1 |
+| T7.9 ✅ | `/perfis` somente leitura | N1 | 🛡️ INV-05, INV-12 | T7.1 |
 | T7.10 | Eventos de tempo de revisão | N1 | — | T7.6 |
 | T7.11 | Editor visual de perfis (P3) | N3 | 🛡️ INV-02, INV-04 | T1.3 |
 | **F8 — Avaliação** |||||
@@ -316,7 +316,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S6 | N2 | **T7.3, T7.4, T7.5** (frontend em modo mock) | 🛡️ INV-01, INV-04, INV-05, INV-12 | S4 |
 | S7 | N2 | **T2.3, T2.7, T2.11** | 🛡️ INV-03, INV-04, INV-05, INV-08, INV-10, INV-11, INV-12 | — |
 | S8 | N3 | **T2.1** | 🛡️ INV-03, INV-04, INV-05, INV-08, INV-10, INV-12 | S7 |
-| S9 | N1 | T9.5, T3.5, T2.9 *(T0.3 já ✅)* | 🛡️ INV-09, INV-04 | D1 ✅, D5 ✅; falta D2 (para T9.5) |
+| S9 | N1 | **T2.9, T3.5, T7.9** *(T0.3 já ✅; T9.5 retida por D2)* | 🛡️ INV-04, INV-05, INV-08, INV-12 | D1 ✅, D5 ✅; falta D2 (para T9.5) |
 | S10 | N2 | T0.4, T3.1 | 🛡️ INV-07, INV-08, INV-09 | D1 ✅ (desbloqueada) |
 | S11 | N3 | T3.2 | 🛡️ INV-08 | S10 |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
