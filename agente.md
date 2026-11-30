@@ -192,6 +192,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 7. **Toda modificação tem data, hora e motivo** em `docs/registro_modificacoes.md` (seção 10.7). Sem linha no registro, a mudança não está pronta.
 8. **Uso automático das skills Superpowers (orquestrador e subagentes):** sempre que uma skill em `/home/igoquintino/.gemini/config/plugins/superpowers/skills/<skill>/SKILL.md` for aplicável à tarefa, leia o `SKILL.md` e aplique seu processo automaticamente (`using-superpowers`, `subagent-driven-development`, `test-driven-development`, `verification-before-completion`, `systematic-debugging`, `requesting-code-review`, `receiving-code-review`, `writing-plans`). O orquestrador também deve instruir explicitamente o uso das skills Superpowers em toda chamada de subagente.
 9. **Loop de memória (`MEMORY.md`):** sempre que o autor corrigir uma abordagem, ou o `revisor-critico` apontar uma ressalva/armadilha recorrente, registre uma regra curta e acionável em `MEMORY.md` antes de encerrar a sessão. Se uma regra de `MEMORY.md` for promovida a decisão oficial ou ficar obsoleta, remova-a para manter o arquivo enxuto.
+10. **Uso sob demanda de MCPs:** consulte o MCP `context7` antes de implementar ou revisar integrações com bibliotecas externas (`rapidocr-onnxruntime`, OpenCV, Pydantic, FastAPI, React/Vitest) para confirmar assinaturas atualizadas (🛡️ INV-09), e use o MCP `playwright` para inspecionar acessibilidade/teclado do frontend (`:5173`) nas tasks de UI (`F7`).
 
 ### 10.2 Matriz de complexidade das tasks
 
@@ -227,7 +228,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T1.8 ✅ | CORS + limite de upload + MIME | N1 | 🛡️ INV-08, INV-11 | T1.6 |
 | T1.9 ✅ | Alias `POST /processar` | N1 | — | T1.6 |
 | **F2 — Visão** |||||
-| T2.1 | Múltiplas tabelas (C5) | N3 | 🛡️ INV-03 | — |
+| T2.1 ✅ | Múltiplas tabelas (C5) | N3 | 🛡️ INV-03, INV-04, INV-05, INV-08, INV-10, INV-12 | — |
 | T2.2 | Alerta `ink_outside_grid` | N2 | 🛡️ INV-03, INV-10 | T2.1 |
 | T2.3 ✅ | Índice de coluna por `col_idx` (A3) | N2 | 🛡️ INV-03, INV-04, INV-10 | — |
 | T2.4 | Auto-orientação 0/90/180/270 (A2) | N3 | 🛡️ INV-08 | D2, T3.2 |
@@ -314,7 +315,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S5 | N1 | **T1.4, T1.8, T1.9, T7.1, T7.2** | 🛡️ INV-04 (T1.4), INV-05 (T7.1) | S3, S4 |
 | S6 | N2 | **T7.3, T7.4, T7.5** (frontend em modo mock) | 🛡️ INV-01, INV-04, INV-05, INV-12 | S4 |
 | S7 | N2 | **T2.3, T2.7, T2.11** | 🛡️ INV-03, INV-04, INV-05, INV-08, INV-10, INV-11, INV-12 | — |
-| S8 | N3 | T2.1 | 🛡️ INV-03 | S7 |
+| S8 | N3 | **T2.1** | 🛡️ INV-03, INV-04, INV-05, INV-08, INV-10, INV-12 | S7 |
 | S9 | N1 | T9.5, T3.5, T2.9 *(T0.3 já ✅)* | 🛡️ INV-09, INV-04 | D1 ✅, D5 ✅; falta D2 (para T9.5) |
 | S10 | N2 | T0.4, T3.1 | 🛡️ INV-07, INV-08, INV-09 | D1 ✅ (desbloqueada) |
 | S11 | N3 | T3.2 | 🛡️ INV-08 | S10 |
