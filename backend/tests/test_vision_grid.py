@@ -1,0 +1,650 @@
+import base64
+import json
+import os
+import resource
+import subprocess
+import sys
+import tracemalloc
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+from pydantic import ValidationError
+
+from app.schemas import (
+    Alert,
+    DetectedTable,
+    GridCellCrop,
+    GridRowCrops,
+    LogicalBlockCrops,
+    PeripheralZoneCrop,
+    VisionResult,
+)
+from app.pipeline.vision_grid import VisionGridProcessor
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+PROFILE_PATH = BACKEND_DIR / "profiles" / "zootecnia_controle_semanal.json"
+REAL_FICHA_PATH = BACKEND_DIR / "docs" / "image" / "Ficha_de_controle_semanal_2.jpeg"
+
+
+def _load_default_profile() -> dict:
+    return json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
+
+
+def _make_custom_domain_profile(
+    *,
+    min_cell_px: int = 12,
+    empty_ink_threshold: float = 0.010,
+) -> dict:
+    return {
+        "profile_id": "ensaio_agronomia_v1",
+        "schema_version": "1.0",
+        "domain": "Agronomia",
+        "document_title": "Planilha de Parcelas",
+        "layout": {
+            "multi_block": False,
+            "row_mode": "dynamic",
+            "expected_rows_per_block": None,
+            "block_anchor_header": "PARCELA",
+            "footer_anchors": ["NOTA"],
+            "vision": {
+                "empty_ink_threshold": empty_ink_threshold,
+                "min_cell_px": min_cell_px,
+            },
+        },
+        "columns": [
+            {
+                "canonical_name": "PARCELA",
+                "aliases": ["PARCELA"],
+                "data_type": "integer",
+                "extractor": "ppocr_onnx",
+                "required": True,
+            },
+            {
+                "canonical_name": "PESO",
+                "aliases": ["PESO"],
+                "data_type": "decimal",
+                "extractor": "ppocr_onnx",
+            },
+        ],
+        "confidence_threshold": 0.85,
+        "export_mode": "tabular_tidy",
+    }
+
+
+def _make_synthetic_grid_image(
+    x_lines: list[int],
+    y_lines: list[int],
+    width: int,
+    height: int,
+    *,
+    line_thickness: int = 3,
+    line_color: tuple[int, int, int] = (0, 0, 0),
+    filled_cells: list[tuple[int, int]] | None = None,
+) -> np.ndarray:
+    img = np.full((height, width, 3), 255, dtype=np.uint8)
+    x_min, x_max = x_lines[0], x_lines[-1]
+    y_min, y_max = y_lines[0], y_lines[-1]
+
+    if filled_cells:
+        for r_idx, c_idx in filled_cells:
+            cx1, cx2 = x_lines[c_idx], x_lines[c_idx + 1]
+            cy1, cy2 = y_lines[r_idx], y_lines[r_idx + 1]
+            mx = max(4, (cx2 - cx1) // 4)
+            my = max(4, (cy2 - cy1) // 4)
+            cv2.line(
+                img,
+                (cx1 + mx, cy1 + my),
+                (cx2 - mx, cy2 - my),
+                (20, 20, 20),
+                max(2, line_thickness),
+            )
+            cv2.line(
+                img,
+                (cx1 + mx, cy2 - my),
+                (cx2 - mx, cy1 + my),
+                (20, 20, 20),
+                max(2, line_thickness),
+            )
+
+    for y in y_lines:
+        cv2.line(img, (x_min, y), (x_max, y), line_color, line_thickness)
+    for x in x_lines:
+        cv2.line(img, (x, y_min), (x, y_max), line_color, line_thickness)
+    return img
+
+
+def _encode_image(img: np.ndarray, fmt: str = ".png") -> bytes:
+    ok, buf = cv2.imencode(fmt, img)
+    assert ok
+    return buf.tobytes()
+
+
+# ---- 1. Contratos dos modelos internos de visão (§3.1) ----
+
+
+def test_internal_vision_schemas_defaults_and_validators() -> None:
+    cell = GridCellCrop(
+        row_idx=0,
+        col_idx=2,
+        bbox=(10, 20, 60, 80),
+        ink_ratio=0.15,
+        is_empty=False,
+    )
+    assert cell.crop_bbox == (10, 20, 60, 80)
+
+    with pytest.raises(ValidationError):
+        GridCellCrop(
+            row_idx=0,
+            col_idx=0,
+            bbox=(10, 20, 60, 80),
+            crop_bbox=(5, 20, 60, 80),  # invade à esquerda (INV-05)
+            ink_ratio=0.15,
+            is_empty=False,
+        )
+
+    c0 = GridCellCrop(row_idx=0, col_idx=0, bbox=(10, 20, 40, 60), ink_ratio=0.2, is_empty=False)
+    c2 = GridCellCrop(row_idx=0, col_idx=2, bbox=(80, 20, 120, 60), ink_ratio=0.0, is_empty=True)
+    row = GridRowCrops(row_idx=0, y_range=(20, 60), cells=[c2, c0])
+    assert row.get_cell(0) == c0
+    assert row.get_cell(2) == c2
+    assert row.get_cell(1) is None
+    assert row.cells_by_col() == {2: c2, 0: c0}
+
+    p_zone = PeripheralZoneCrop(
+        zone_name="left_margin_vertical",
+        bbox=(0, 20, 10, 60),
+        rotated_degrees=90,
+    )
+    block = LogicalBlockCrops(
+        block_index=1,
+        header_row_idx=0,
+        y_range=(20, 60),
+        data_rows=[row],
+        peripheral_crops=[p_zone],
+    )
+    assert block.table_index == 1
+
+    table = DetectedTable(
+        table_index=1,
+        bbox=(10, 20, 120, 60),
+        y_lines=[20, 60],
+        x_lines=[10, 40, 80, 120],
+        rows=[row],
+    )
+    result = VisionResult(
+        image_width=200,
+        image_height=100,
+        normalized_image_jpeg=b"\xff\xd8\xff\xe0",
+        tables=[table],
+        blocks=[block],
+    )
+    assert result.rotation_applied == 0
+    assert result.scale_factor == 1.0
+    assert "normalized_image_jpeg" not in repr(result)
+
+
+# ---- 2. T2.3 — Índice de coluna por col_idx (INV-03, INV-04, INV-10) ----
+
+
+def test_build_valid_intervals_filters_narrow_strips_before_indexing() -> None:
+    lines = [400, 45, 286, 40, 160, 280]
+    intervals = VisionGridProcessor._build_valid_intervals(lines, min_span_px=12)
+    assert intervals == [(45, 160), (160, 280), (286, 400)]
+
+
+def test_double_left_border_and_inner_double_line_keep_col_idx_aligned_t2_3() -> None:
+    profile = _load_default_profile()
+    processor = VisionGridProcessor(profile)
+
+    x_lines = [40, 45, 160, 280, 286, 400]
+    y_lines = [40, 90, 140, 190]
+    img = _make_synthetic_grid_image(
+        x_lines,
+        y_lines,
+        width=450,
+        height=240,
+        filled_cells=[(0, 1), (1, 1), (2, 1)],  # coluna real 0 está em x_lines[1..2] = (45, 160)
+    )
+
+    grid_rows = processor.extract_grid_rows(img, y_lines, x_lines)
+    assert len(grid_rows) == 3
+    for r_idx, row in enumerate(grid_rows):
+        assert row.row_idx == r_idx
+        assert [cell.col_idx for cell in row.cells] == [0, 1, 2]
+        col0 = row.get_cell(0)
+        assert col0 is not None
+        assert col0.bbox[0] == 45 and col0.bbox[2] == 160
+        assert row.get_cell(1).bbox[0] == 160 and row.get_cell(1).bbox[2] == 280
+        assert row.get_cell(2).bbox[0] == 286 and row.get_cell(2).bbox[2] == 400
+
+    seen_bboxes: list[tuple[int, int, int, int]] = []
+
+    def fake_reader(cell: GridCellCrop) -> str:
+        seen_bboxes.append(cell.bbox)
+        assert cell.col_idx == 0
+        assert cell.bbox[0] == 45 and cell.bbox[2] == 160
+        if cell.row_idx == 0:
+            return "GAIOLA"
+        return str(cell.row_idx)
+
+    alerts: list[Alert] = []
+    blocks, _, footer_rows = processor.segment_logical_blocks(
+        img, grid_rows, (40, 40, 400, 190), fake_reader, alerts_out=alerts
+    )
+
+    assert alerts == []
+    assert footer_rows == []
+    assert len(blocks) == 1
+    assert blocks[0].header_row_idx == 0
+    assert len(blocks[0].data_rows) == 2
+    assert len(seen_bboxes) == 3
+
+
+def test_segment_logical_blocks_uses_col_idx_not_list_position_when_shuffled() -> None:
+    profile = _load_default_profile()
+    processor = VisionGridProcessor(profile)
+    img = np.full((200, 400, 3), 255, dtype=np.uint8)
+
+    def _row(r_idx: int, y1: int, y2: int) -> GridRowCrops:
+        c0 = GridCellCrop(row_idx=r_idx, col_idx=0, bbox=(20, y1, 100, y2), ink_ratio=0.2, is_empty=False)
+        c1 = GridCellCrop(row_idx=r_idx, col_idx=1, bbox=(100, y1, 200, y2), ink_ratio=0.2, is_empty=False)
+        c2 = GridCellCrop(row_idx=r_idx, col_idx=2, bbox=(200, y1, 300, y2), ink_ratio=0.2, is_empty=False)
+        # col_idx=2 intencionalmente na posição 0 da lista
+        return GridRowCrops(row_idx=r_idx, y_range=(y1, y2), cells=[c2, c0, c1])
+
+    rows = [_row(0, 40, 80), _row(1, 80, 120), _row(2, 120, 160)]
+
+    def fake_reader(cell: GridCellCrop) -> str:
+        assert cell.col_idx == 0
+        return "GAIOLA" if cell.row_idx == 0 else "10"
+
+    alerts: list[Alert] = []
+    blocks, _, _ = processor.segment_logical_blocks(
+        img, rows, (20, 40, 300, 160), fake_reader, alerts_out=alerts
+    )
+    assert len(blocks) == 1
+    assert blocks[0].data_rows[0].row_idx == 1
+    assert alerts == []
+
+
+def test_segment_logical_blocks_emits_vision_alerts_for_missing_col0_and_unanchored_rows_inv03_inv10() -> None:
+    profile = _load_default_profile()
+    processor = VisionGridProcessor(profile)
+    img = np.full((300, 400, 3), 255, dtype=np.uint8)
+
+    row_no_col0 = GridRowCrops(
+        row_idx=0,
+        y_range=(40, 80),
+        cells=[
+            GridCellCrop(row_idx=0, col_idx=1, bbox=(100, 40, 200, 80), ink_ratio=0.3, is_empty=False),
+        ],
+    )
+    row_orphan_filled = GridRowCrops(
+        row_idx=1,
+        y_range=(80, 120),
+        cells=[
+            GridCellCrop(row_idx=1, col_idx=0, bbox=(20, 80, 100, 120), ink_ratio=0.0, is_empty=True),
+            GridCellCrop(row_idx=1, col_idx=1, bbox=(100, 80, 200, 120), ink_ratio=0.3, is_empty=False),
+        ],
+    )
+    row_also_no_anchor = GridRowCrops(
+        row_idx=2,
+        y_range=(120, 160),
+        cells=[
+            GridCellCrop(row_idx=2, col_idx=0, bbox=(20, 120, 100, 160), ink_ratio=0.2, is_empty=False),
+        ],
+    )
+
+    alerts: list[Alert] = []
+    blocks, _, _ = processor.segment_logical_blocks(
+        img,
+        [row_no_col0, row_orphan_filled, row_also_no_anchor],
+        (20, 40, 300, 160),
+        lambda cell: "99",  # nunca casa com GAIOLA
+        alerts_out=alerts,
+    )
+
+    assert blocks == []
+    rule_ids = {a.rule_id for a in alerts}
+    assert "missing_anchor_column" in rule_ids
+    assert "unanchored_rows_detected" in rule_ids
+    assert "no_logical_blocks_detected" in rule_ids
+    assert all(a.source == "vision" for a in alerts)
+    assert all(a.severity == "warning" for a in alerts)
+
+
+def test_vision_thresholds_and_anchors_are_schema_driven_inv04() -> None:
+    custom_profile = _make_custom_domain_profile(min_cell_px=25, empty_ink_threshold=0.04)
+    processor = VisionGridProcessor(custom_profile)
+    assert processor.min_cell_px == 25
+    assert processor.empty_ink_threshold == pytest.approx(0.04)
+
+    # Faixa de 20px (< min_cell_px=25) deve ser descartada, embora >= default 12
+    x_lines = [20, 40, 140, 240]
+    y_lines = [30, 80, 130, 180]
+    img = _make_synthetic_grid_image(
+        x_lines,
+        y_lines,
+        width=280,
+        height=210,
+        filled_cells=[(0, 1), (1, 1), (2, 1)],
+    )
+    grid_rows = processor.extract_grid_rows(img, y_lines, x_lines)
+    assert len(grid_rows) == 3
+    assert [c.col_idx for c in grid_rows[0].cells] == [0, 1]
+    assert grid_rows[0].get_cell(0).bbox == (40, 30, 140, 80)
+
+    def reader(cell: GridCellCrop) -> str:
+        if cell.row_idx == 0:
+            return "PARCELA"
+        if cell.row_idx == 2:
+            return "NOTA"
+        return "1"
+
+    alerts: list[Alert] = []
+    blocks, _, footer_rows = processor.segment_logical_blocks(
+        img, grid_rows, (20, 30, 240, 180), reader, alerts_out=alerts
+    )
+    assert alerts == []
+    assert len(blocks) == 1
+    assert len(blocks[0].data_rows) == 1
+    assert len(footer_rows) == 1
+
+
+# ---- 3. T2.7 — Recorte sem invadir células vizinhas (INV-05) ----
+
+
+def test_negative_cell_padding_rejected_inv05() -> None:
+    profile = _load_default_profile()
+    with pytest.raises(ValueError):
+        VisionGridProcessor(profile, cell_padding_px=-1)
+
+
+def test_compute_inward_crop_bbox_never_exceeds_cell_bbox() -> None:
+    processor = VisionGridProcessor(_load_default_profile(), cell_padding_px=3)
+    assert processor.compute_inward_crop_bbox((100, 200, 160, 250)) == (103, 203, 157, 247)
+    # Célula estreita de 4x4 ainda mantém largura/altura >= 2
+    cx1, cy1, cx2, cy2 = processor.compute_inward_crop_bbox((10, 10, 14, 14))
+    assert 10 <= cx1 < cx2 <= 14
+    assert 10 <= cy1 < cy2 <= 14
+
+
+def test_pixel_sentinel_zero_leakage_from_neighbors_grid_lines_and_periphery_t2_7() -> None:
+    profile = _load_default_profile()
+    processor = VisionGridProcessor(profile)  # default cell_padding_px == 3
+    assert processor.cell_padding_px == 3
+
+    x_lines = [80, 160, 240, 320]
+    y_lines = [80, 160, 240, 320]
+    img = np.full((400, 400, 3), 255, dtype=np.uint8)
+
+    red_sentinel = (0, 0, 255)
+    blue_grid = (255, 0, 0)
+    dark_green_stroke = (0, 120, 0)
+
+    # Pinta periferias externas com cor sentinela vermelha
+    img[0:80, :] = red_sentinel
+    img[320:400, :] = red_sentinel
+    img[:, 0:80] = red_sentinel
+    img[:, 320:400] = red_sentinel
+
+    # Pinta todas as 8 células vizinhas ao redor de (1, 1) com vermelho puro
+    for r in range(3):
+        for c in range(3):
+            if (r, c) == (1, 1):
+                continue
+            img[y_lines[r] : y_lines[r + 1], x_lines[c] : x_lines[c + 1]] = red_sentinel
+
+    # Traço manuscrito verde escuro no miolo da célula central (1, 1)
+    cv2.line(img, (185, 185), (215, 215), dark_green_stroke, 4)
+
+    # Linhas da grade de 3 px centradas em (x_lines, y_lines) em azul puro
+    for y in y_lines:
+        cv2.line(img, (x_lines[0], y), (x_lines[-1], y), blue_grid, 3)
+    for x in x_lines:
+        cv2.line(img, (x, y_lines[0]), (x, y_lines[-1]), blue_grid, 3)
+
+    rows = processor.extract_grid_rows(img, y_lines, x_lines)
+    center_cell = rows[1].get_cell(1)
+    assert center_cell is not None
+    assert center_cell.is_empty is False
+    assert center_cell.image_b64 is not None
+    assert center_cell.crop_bbox is not None
+    x1, y1, x2, y2 = center_cell.bbox
+    cx1, cy1, cx2, cy2 = center_cell.crop_bbox
+    assert x1 < cx1 < cx2 < x2
+    assert y1 < cy1 < cy2 < y2
+
+    raw_png = base64.b64decode(center_cell.image_b64)
+    decoded = cv2.imdecode(np.frombuffer(raw_png, np.uint8), cv2.IMREAD_COLOR)
+    assert decoded is not None
+    direct_crop = processor.crop_cell(img, center_cell)
+    assert np.array_equal(decoded, direct_crop)
+
+    # 0 pixels vermelhos das células vizinhas/periferia e 0 pixels azuis das linhas da grade
+    red_pixels = np.count_nonzero(np.all(decoded == np.array(red_sentinel, dtype=np.uint8), axis=-1))
+    blue_pixels = np.count_nonzero(np.all(decoded == np.array(blue_grid, dtype=np.uint8), axis=-1))
+    green_pixels = np.count_nonzero(
+        np.all(decoded == np.array(dark_green_stroke, dtype=np.uint8), axis=-1)
+    )
+    assert red_pixels == 0
+    assert blue_pixels == 0
+    assert green_pixels > 0
+
+
+def test_debug_overlay_draws_inward_crop_boxes_separated_between_neighbors_t2_7(
+    tmp_path: Path,
+) -> None:
+    processor = VisionGridProcessor(_load_default_profile())
+    x_lines = [60, 140, 220, 300]
+    y_lines = [60, 120, 180, 240]
+    img = _make_synthetic_grid_image(
+        x_lines,
+        y_lines,
+        width=360,
+        height=300,
+        line_thickness=3,
+        filled_cells=[(1, 0), (1, 1)],
+    )
+
+    rows = processor.extract_grid_rows(img, y_lines, x_lines)
+    c0 = rows[1].get_cell(0)
+    c1 = rows[1].get_cell(1)
+    assert c0 is not None and c1 is not None
+    assert c0.crop_bbox is not None and c1.crop_bbox is not None
+    assert c0.crop_bbox[2] < c1.crop_bbox[0]
+
+    overlay_path = tmp_path / "overlay.png"
+    processor.save_debug_overlay(img, rows, (60, 60, 300, 240), str(overlay_path))
+    assert overlay_path.is_file()
+
+    overlay = cv2.imread(str(overlay_path))
+    assert overlay is not None
+    assert overlay.shape == img.shape
+
+    # A linha divisória x=140 entre (1,0) e (1,1) não recebe verde (0, 200, 0) do overlay
+    div_strip = overlay[125:175, 140]
+    green_on_divider = np.count_nonzero(
+        np.all(div_strip == np.array([0, 200, 0], dtype=np.uint8), axis=-1)
+    )
+    assert green_on_divider == 0
+
+
+# ---- 4. T2.11 — Redimensionamento <= 2500 px, VisionResult e RAM < 300 MB (INV-08) ----
+
+
+def test_normalize_image_validates_inputs_and_max_long_edge() -> None:
+    profile = _load_default_profile()
+    with pytest.raises(ValueError):
+        VisionGridProcessor(profile, max_long_edge_px=0)
+
+    processor = VisionGridProcessor(profile)
+    valid_bytes = _encode_image(np.full((100, 120, 3), 255, dtype=np.uint8), ".png")
+    with pytest.raises(ValueError):
+        processor.normalize_image(valid_bytes, force_rotate_deg=45)
+    with pytest.raises(ValueError):
+        processor.normalize_image(b"not-an-image", force_rotate_deg=0)
+
+
+def test_process_resizes_5000x3750_to_2500x1875_and_returns_vision_result_t2_11() -> None:
+    profile = _load_default_profile()
+    processor = VisionGridProcessor(profile)
+
+    x_lines = [300, 1100, 1900, 2700, 3500, 4500]
+    y_lines = [200 + i * 130 for i in range(26)]  # 25 linhas x 5 colunas
+    img = _make_synthetic_grid_image(
+        x_lines,
+        y_lines,
+        width=5000,
+        height=3750,
+        line_thickness=6,
+        filled_cells=[(0, 0), (1, 0), (1, 2)],
+    )
+    raw_bytes = _encode_image(img, ".jpg")
+    del img
+
+    # Sem col0_text_reader: ainda retorna VisionResult completo com title_crop e table
+    result_no_reader = processor.process(raw_bytes)
+    assert isinstance(result_no_reader, VisionResult)
+    assert result_no_reader.image_width == 2500
+    assert result_no_reader.image_height == 1875
+    assert result_no_reader.scale_factor == pytest.approx(0.5)
+    assert result_no_reader.rotation_applied == 0
+    assert result_no_reader.normalized_image_jpeg.startswith(b"\xff\xd8\xff")
+    decoded = cv2.imdecode(
+        np.frombuffer(result_no_reader.normalized_image_jpeg, np.uint8),
+        cv2.IMREAD_COLOR,
+    )
+    assert decoded is not None
+    assert decoded.shape[:2] == (1875, 2500)
+    assert len(result_no_reader.tables) == 1
+    assert len(result_no_reader.tables[0].rows) >= 20
+    assert result_no_reader.blocks == []
+    assert result_no_reader.title_crop is not None
+
+    # Com col0_text_reader: segmenta blocos e preenche block.bbox
+    result_with_reader = processor.process(
+        raw_bytes,
+        col0_text_reader=lambda c: "GAIOLA" if c.row_idx == 0 else "1",
+    )
+    assert len(result_with_reader.blocks) == 1
+    assert result_with_reader.blocks[0].bbox is not None
+
+
+def test_process_portrait_3000x4000_force_rotate_90_resizes_to_2500x1875_t2_11() -> None:
+    processor = VisionGridProcessor(_load_default_profile())
+    x_lines = [200, 800, 1400, 2000, 2600]
+    y_lines = [200, 900, 1600, 2300, 3000, 3700]
+    img = _make_synthetic_grid_image(
+        x_lines, y_lines, width=3000, height=4000, line_thickness=6, filled_cells=[(1, 1)]
+    )
+    raw_bytes = _encode_image(img, ".png")
+    del img
+
+    result = processor.process(raw_bytes, force_rotate_deg=90)
+    assert result.rotation_applied == 90
+    assert result.image_width == 2500
+    assert result.image_height == 1875
+    assert result.scale_factor == pytest.approx(0.625)
+
+
+def test_process_smaller_image_1200x900_does_not_upscale_t2_11() -> None:
+    processor = VisionGridProcessor(_load_default_profile())
+    x_lines = [100, 300, 500, 700, 900, 1100]
+    y_lines = [80, 200, 320, 440, 560, 680]
+    img = _make_synthetic_grid_image(
+        x_lines, y_lines, width=1200, height=900, line_thickness=3, filled_cells=[(0, 0), (1, 0)]
+    )
+    raw_bytes = _encode_image(img, ".png")
+
+    result = processor.process(raw_bytes)
+    assert result.image_width == 1200
+    assert result.image_height == 900
+    assert result.scale_factor == pytest.approx(1.0)
+
+
+def test_vision_memory_peak_tracemalloc_under_300mb_inv08() -> None:
+    processor = VisionGridProcessor(_load_default_profile())
+    x_lines = [300, 1100, 1900, 2700, 3500, 4500]
+    y_lines = [200 + i * 130 for i in range(26)]
+    img = _make_synthetic_grid_image(
+        x_lines,
+        y_lines,
+        width=5000,
+        height=3750,
+        line_thickness=6,
+        filled_cells=[(r, c) for r in range(25) for c in range(5)],
+    )
+    raw_bytes = _encode_image(img, ".jpg")
+    del img
+
+    tracemalloc.start()
+    try:
+        result = processor.process(raw_bytes)
+        _, peak_bytes = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert result.image_width == 2500
+    assert result.image_height == 1875
+    assert peak_bytes < 300 * 1024 * 1024
+
+
+def test_vision_memory_peak_subprocess_ru_maxrss_under_300mb_inv08(tmp_path: Path) -> None:
+    x_lines = [300, 1100, 1900, 2700, 3500, 4500]
+    y_lines = [200 + i * 130 for i in range(26)]
+    img = _make_synthetic_grid_image(
+        x_lines,
+        y_lines,
+        width=5000,
+        height=3750,
+        line_thickness=6,
+        filled_cells=[(r, c) for r in range(25) for c in range(5)],
+    )
+    img_file = tmp_path / "big_grid_5000x3750.jpg"
+    img_file.write_bytes(_encode_image(img, ".jpg"))
+    del img
+
+    worker_script = (
+        "import json, resource\n"
+        "from pathlib import Path\n"
+        "from app.pipeline.vision_grid import VisionGridProcessor\n"
+        f"profile = json.loads(Path({str(PROFILE_PATH)!r}).read_text(encoding='utf-8'))\n"
+        f"img_bytes = Path({str(img_file)!r}).read_bytes()\n"
+        "res = VisionGridProcessor(profile).process(img_bytes)\n"
+        "peak_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss\n"
+        "peak_mb = peak_kb / 1024.0\n"
+        "print(json.dumps({'w': res.image_width, 'h': res.image_height, 'peak_mb': peak_mb}))\n"
+    )
+    # Launcher intermediário limpo (~11 MB) evita que o vfork/exec do pytest
+    # transfira o hiwater_rss acumulado da suíte para o ru_maxrss do filho no Linux.
+    launcher_script = (
+        "import subprocess, sys\n"
+        "proc = subprocess.run([sys.executable, '-c', sys.argv[1]], check=True)\n"
+    )
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(BACKEND_DIR)
+    env["MOCK_EXTERNAL_APIS"] = "true"
+    proc = subprocess.run(
+        [sys.executable, "-c", launcher_script, worker_script],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    )
+    payload = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert payload["w"] == 2500
+    assert payload["h"] == 1875
+    assert payload["peak_mb"] < 300.0
+
+
+@pytest.mark.skipif(not REAL_FICHA_PATH.is_file(), reason="Imagem local ignorada no git")
+def test_real_ficha_smoke_resizes_to_2500_t2_11() -> None:
+    processor = VisionGridProcessor(_load_default_profile())
+    result = processor.process(REAL_FICHA_PATH.read_bytes())
+    assert isinstance(result, VisionResult)
+    assert max(result.image_width, result.image_height) == 2500
+    assert result.normalized_image_jpeg.startswith(b"\xff\xd8\xff")
+    assert len(result.tables) == 1

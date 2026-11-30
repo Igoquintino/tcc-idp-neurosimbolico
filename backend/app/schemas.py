@@ -1,5 +1,5 @@
 from typing import Any, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 Severity = Literal["warning", "error"]
 AlertSource = Literal["vision", "extractor", "regex", "rule", "jev", "human"]
@@ -122,3 +122,84 @@ class ErrorResponse(BaseModel):
     code: str
     message: str
     details: Optional[dict] = None
+
+
+# ---- Modelos internos de visão (Etapa 2) ----
+
+
+class GridCellCrop(BaseModel):
+    row_idx: int = Field(ge=0)
+    col_idx: int = Field(ge=0)
+    bbox: BBox
+    crop_bbox: Optional[BBox] = None
+    ink_ratio: float = Field(ge=0.0, le=1.0)
+    is_empty: bool
+    image_b64: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _validate_and_default_crop_bbox(self) -> "GridCellCrop":
+        x1, y1, x2, y2 = self.bbox
+        if self.crop_bbox is None:
+            self.crop_bbox = self.bbox
+        cx1, cy1, cx2, cy2 = self.crop_bbox
+        if not (x1 <= cx1 < cx2 <= x2 and y1 <= cy1 < cy2 <= y2):
+            raise ValueError(
+                f"crop_bbox {self.crop_bbox} deve estar contido em bbox {self.bbox} (INV-05)."
+            )
+        return self
+
+
+class GridRowCrops(BaseModel):
+    row_idx: int = Field(ge=0)
+    y_range: tuple[int, int]
+    cells: list[GridCellCrop]
+
+    def get_cell(self, col_idx: int) -> Optional[GridCellCrop]:
+        """Obtém a célula pelo `col_idx` explícito, nunca pela posição da lista."""
+        for cell in self.cells:
+            if cell.col_idx == col_idx:
+                return cell
+        return None
+
+    def cells_by_col(self) -> dict[int, GridCellCrop]:
+        """Mapeia `{col_idx: GridCellCrop}` para consulta direta por coluna."""
+        return {cell.col_idx: cell for cell in self.cells}
+
+
+class PeripheralZoneCrop(BaseModel):
+    zone_name: Literal["top_header", "left_margin_vertical", "document_title_area"]
+    bbox: BBox
+    rotated_degrees: Literal[0, 90, 180, 270] = 0
+    image_b64: Optional[str] = None
+
+
+class LogicalBlockCrops(BaseModel):
+    block_index: int = Field(ge=1)
+    table_index: int = Field(default=1, ge=1)
+    header_row_idx: int = Field(ge=0)
+    y_range: tuple[int, int]
+    bbox: Optional[BBox] = None
+    data_rows: list[GridRowCrops]
+    peripheral_crops: list[PeripheralZoneCrop] = Field(default_factory=list)
+
+
+class DetectedTable(BaseModel):
+    table_index: int = Field(ge=1)
+    bbox: BBox
+    y_lines: list[int]
+    x_lines: list[int]
+    rows: list[GridRowCrops] = Field(default_factory=list)
+
+
+class VisionResult(BaseModel):
+    image_width: int = Field(ge=1)
+    image_height: int = Field(ge=1)
+    rotation_applied: Literal[0, 90, 180, 270] = 0
+    scale_factor: float = Field(default=1.0, gt=0.0, le=1.0)
+    normalized_image_jpeg: bytes = Field(default=b"", repr=False)
+    tables: list[DetectedTable] = Field(default_factory=list)
+    blocks: list[LogicalBlockCrops] = Field(default_factory=list)
+    title_crop: Optional[PeripheralZoneCrop] = None
+    footer_rows: list[GridRowCrops] = Field(default_factory=list)
+    column_map: dict[int, str] = Field(default_factory=dict)
+    alerts: list[Alert] = Field(default_factory=list)
