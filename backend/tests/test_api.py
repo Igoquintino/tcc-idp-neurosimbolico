@@ -500,6 +500,62 @@ def test_post_documents_accepts_valid_png_and_webp(
         data={"profile_id": "zootecnia_controle_semanal_v1"},
     )
     assert resp.status_code == 202
+    job_id = resp.json()["job_id"]
     assert resp.json()["status"] == "queued"
+
+    img_resp = api_client.get(f"/api/documents/{job_id}/image")
+    assert img_resp.status_code == 200
+    assert img_resp.content.startswith(b"\xff\xd8\xff")
+    with Image.open(BytesIO(img_resp.content)) as out_img:
+        assert out_img.format == "JPEG"
+        assert out_img.size == (320, 240)
+
+
+def test_post_documents_png_with_force_rotation_normalizes_to_rotated_jpeg(
+    api_client: TestClient,
+) -> None:
+    png_bytes = _make_image_bytes("PNG", size=(320, 240))
+    create_resp = api_client.post(
+        "/api/documents",
+        files={"file": ("ficha.png", png_bytes, "image/png")},
+        data={"profile_id": "zootecnia_controle_semanal_v1", "force_rotation": "90"},
+    )
+    assert create_resp.status_code == 202
+    job_id = create_resp.json()["job_id"]
+
+    status_body = api_client.get(f"/api/documents/{job_id}").json()
+    assert status_body["result"]["stats"]["rotation_applied"] == 90
+
+    img_resp = api_client.get(f"/api/documents/{job_id}/image")
+    assert img_resp.status_code == 200
+    assert img_resp.content.startswith(b"\xff\xd8\xff")
+    with Image.open(BytesIO(img_resp.content)) as out_img:
+        assert out_img.format == "JPEG"
+        assert out_img.size == (240, 320)
+
+
+def test_post_documents_large_jpeg_normalizes_to_max_2500(
+    api_client: TestClient,
+) -> None:
+    large_jpeg = _make_jpeg_bytes((3200, 2400))
+    create_resp = api_client.post(
+        "/api/documents",
+        files={"file": ("grande.jpg", large_jpeg, "image/jpeg")},
+        data={"profile_id": "zootecnia_controle_semanal_v1"},
+    )
+    assert create_resp.status_code == 202
+    job_id = create_resp.json()["job_id"]
+
+    status_body = api_client.get(f"/api/documents/{job_id}").json()
+    assert status_body["result"]["stats"]["rotation_applied"] == 0
+
+    img_resp = api_client.get(f"/api/documents/{job_id}/image")
+    assert img_resp.status_code == 200
+    assert img_resp.content.startswith(b"\xff\xd8\xff")
+    with Image.open(BytesIO(img_resp.content)) as out_img:
+        assert out_img.format == "JPEG"
+        assert max(out_img.size) == 2500
+        assert out_img.size == (2500, 1875)
+
 
 

@@ -185,6 +185,7 @@ async def create_document(
         raw_bytes,
         profile_id=profile_id,
         filename=file.filename or "input.jpg",
+        force_rotation=force_rotation,
     )
     background_tasks.add_task(run_pipeline_job, created.job_id)
     return created

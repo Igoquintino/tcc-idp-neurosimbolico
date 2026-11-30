@@ -62,13 +62,12 @@ def _resolve_job_dir(job_id: str, data_dir: Path | None = None) -> Path:
     return job_dir
 
 
-def _atomic_write_text(target: Path, content: str) -> None:
+def _atomic_write_bytes(target: Path, content: bytes) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
+            mode="wb",
             dir=target.parent,
             prefix=f".{target.name}.",
             suffix=".tmp",
@@ -85,6 +84,10 @@ def _atomic_write_text(target: Path, content: str) -> None:
         raise
 
 
+def _atomic_write_text(target: Path, content: str) -> None:
+    _atomic_write_bytes(target, content.encode("utf-8"))
+
+
 def _read_status_payload(job_dir: Path, job_id: str) -> dict[str, Any]:
     status_path = job_dir / "status.json"
     if not status_path.is_file():
@@ -98,8 +101,11 @@ def create_job(
     filename: str = "input.jpg",
     job_id: str | None = None,
     data_dir: Path | None = None,
+    force_rotation: int | None = None,
 ) -> JobCreated:
     """Cria o diretório do job, persiste `input.jpg` e inicializa `status.json`."""
+    if force_rotation is not None and force_rotation not in {0, 90, 180, 270}:
+        raise ValueError(f"force_rotation inválido: {force_rotation!r}")
     resolved_id = _validate_job_id(job_id if job_id is not None else uuid.uuid4().hex)
     job_dir = _resolve_job_dir(resolved_id, data_dir=data_dir)
     job_dir.mkdir(parents=True, exist_ok=False)
@@ -110,6 +116,7 @@ def create_job(
         "job_id": resolved_id,
         "profile_id": profile_id,
         "original_filename": Path(filename).name if filename else "input.jpg",
+        "force_rotation": force_rotation,
         "status": "queued",
         "stage": None,
         "progress": 0.0,
@@ -221,6 +228,24 @@ def get_job_profile_id(job_id: str, data_dir: Path | None = None) -> str:
     if not isinstance(profile_id, str) or not profile_id:
         raise ValueError(f"Job '{job_id}' não possui 'profile_id' válido em status.json.")
     return profile_id
+
+
+def get_job_force_rotation(job_id: str, data_dir: Path | None = None) -> int:
+    """Retorna a rotação forçada (0/90/180/270) persistida em `status.json` para o job."""
+    job_dir = _resolve_job_dir(job_id, data_dir=data_dir)
+    payload = _read_status_payload(job_dir, job_id)
+    return int(payload.get("force_rotation") or 0)
+
+
+def save_normalized_image(
+    job_id: str, jpeg_bytes: bytes, data_dir: Path | None = None
+) -> Path:
+    """Grava `input.jpg` normalizada atomicamente em modo binário."""
+    job_dir = _resolve_job_dir(job_id, data_dir=data_dir)
+    _read_status_payload(job_dir, job_id)
+    target = job_dir / "input.jpg"
+    _atomic_write_bytes(target, bytes(jpeg_bytes))
+    return target
 
 
 def append_correction(

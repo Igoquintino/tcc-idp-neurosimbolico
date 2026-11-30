@@ -25,9 +25,11 @@ from app.services.storage import (
     apply_cell_correction,
     create_job,
     get_input_image_path,
+    get_job_force_rotation,
     get_job_status,
     list_corrections,
     load_result,
+    save_normalized_image,
     save_result,
     update_job_status,
 )
@@ -465,3 +467,30 @@ def test_rejects_malicious_job_id_path_traversal(malicious_id: str, tmp_path: Pa
         get_input_image_path(malicious_id, data_dir=tmp_path)
     with pytest.raises(ValueError):
         list_corrections(malicious_id, data_dir=tmp_path)
+
+
+def test_create_job_persists_force_rotation_and_save_normalized_image(tmp_path: Path) -> None:
+    create_job(
+        b"raw-png-bytes",
+        "generic_profile_v1",
+        filename="ficha.png",
+        job_id="job-norm-01",
+        data_dir=tmp_path,
+        force_rotation=90,
+    )
+    assert get_job_force_rotation("job-norm-01", data_dir=tmp_path) == 90
+
+    create_job(
+        b"raw-jpg-bytes",
+        "generic_profile_v1",
+        filename="ficha.jpg",
+        job_id="job-norm-00",
+        data_dir=tmp_path,
+    )
+    assert get_job_force_rotation("job-norm-00", data_dir=tmp_path) == 0
+
+    normalized_jpeg = b"\xff\xd8\xff\xe0normalized-jpeg"
+    saved_path = save_normalized_image("job-norm-01", normalized_jpeg, data_dir=tmp_path)
+    assert saved_path == tmp_path / "jobs" / "job-norm-01" / "input.jpg"
+    assert saved_path.read_bytes() == normalized_jpeg
+

@@ -1,11 +1,13 @@
 import json
 import time
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable
 
 from PIL import Image
 
 from app.config import get_settings
+from app.pipeline.vision_grid import VisionGridProcessor
 from app.schemas import (
     Alert,
     BBox,
@@ -129,6 +131,7 @@ def build_stub_document_response(
     image_size: tuple[int, int] = (800, 600),
     profiles_dir: Path | None = None,
     timings_ms: dict[str, int] | None = None,
+    rotation_applied: int = 0,
 ) -> DocumentResponse:
     """Constrói um `DocumentResponse` stub guiado pelo perfil (INV-04/09/10) usando fixtures mock."""
     profile, profile_sha256 = profile_loader.get_profile_with_hash(
@@ -357,7 +360,7 @@ def build_stub_document_response(
             vlm_calls=1 if vlm_cells > 0 else 0,
             jev_calls=jev_calls,
             flagged_cells=flagged_cells,
-            rotation_applied=0,
+            rotation_applied=rotation_applied,
             tables_detected=len(blocks),
             timings_ms=resolved_timings,
         ),
@@ -385,10 +388,29 @@ def run_pipeline_job(
     """Executa o pipeline stub assíncrono para o `job_id`, atualizando estágios e `result.json`."""
     try:
         profile_id = storage.get_job_profile_id(job_id, data_dir=data_dir)
+        force_rotation = storage.get_job_force_rotation(job_id, data_dir=data_dir)
         image_path = storage.get_input_image_path(job_id, data_dir=data_dir)
-        with Image.open(image_path) as img:
+        raw_bytes = image_path.read_bytes()
+        with Image.open(BytesIO(raw_bytes)) as img:
+            orig_format = (img.format or "").upper()
             img.load()
-            image_size = img.size
+            orig_size = img.size
+
+        if force_rotation == 0 and orig_format == "JPEG" and max(orig_size) <= 2500:
+            image_size = orig_size
+            rotation_applied = 0
+        else:
+            profile, _ = profile_loader.get_profile_with_hash(
+                profile_id, profiles_dir=profiles_dir
+            )
+            processor = VisionGridProcessor(profile)
+            norm_img, rotation_applied, _ = processor.normalize_image(
+                raw_bytes, force_rotate_deg=force_rotation
+            )
+            jpeg_bytes = processor.encode_jpeg_bytes(norm_img)
+            storage.save_normalized_image(job_id, jpeg_bytes, data_dir=data_dir)
+            image_size = (norm_img.shape[1], norm_img.shape[0])
+            del norm_img
 
         timings_ms: dict[str, int] = {}
         for stage in PIPELINE_STAGES:
@@ -411,6 +433,7 @@ def run_pipeline_job(
             image_size=image_size,
             profiles_dir=profiles_dir,
             timings_ms=timings_ms,
+            rotation_applied=rotation_applied,
         )
         storage.save_result(job_id, doc, data_dir=data_dir)
         storage.update_job_status(
