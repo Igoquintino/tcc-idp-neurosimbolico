@@ -26,6 +26,7 @@ class VisionGridProcessor:
         cell_padding_px: int = 3,
         min_cell_px: int = 12,
         max_long_edge_px: int = 2500,
+        multi_table_min_area_ratio: float = 0.05,
     ):
         if cell_padding_px < 0:
             raise ValueError(
@@ -44,6 +45,13 @@ class VisionGridProcessor:
         self.empty_ink_threshold: float = float(
             vision_cfg.get("empty_ink_threshold", empty_ink_threshold)
         )
+        self.multi_table_min_area_ratio: float = float(
+            vision_cfg.get("multi_table_min_area_ratio", multi_table_min_area_ratio)
+        )
+        if not (0.0 < self.multi_table_min_area_ratio <= 1.0):
+            raise ValueError(
+                "multi_table_min_area_ratio deve estar no intervalo (0.0, 1.0] (INV-04)."
+            )
         self.cell_padding_px: int = int(cell_padding_px)
         self.max_long_edge_px: int = int(max_long_edge_px)
 
@@ -159,52 +167,268 @@ class VisionGridProcessor:
         lines.append(int(np.mean(cluster)))
         return lines
 
-    def detect_grid_coordinates(
-        self, img: np.ndarray
-    ) -> Tuple[List[int], List[int], Tuple[int, int, int, int]]:
+    @staticmethod
+    def _containment_ratio(inner_bbox: BBox, outer_bbox: BBox) -> float:
+        """Calcula a fração da área de `inner_bbox` contida em `outer_bbox`."""
+        ix1 = max(inner_bbox[0], outer_bbox[0])
+        iy1 = max(inner_bbox[1], outer_bbox[1])
+        ix2 = min(inner_bbox[2], outer_bbox[2])
+        iy2 = min(inner_bbox[3], outer_bbox[3])
+        if ix2 <= ix1 or iy2 <= iy1:
+            return 0.0
+        inter_area = float((ix2 - ix1) * (iy2 - iy1))
+        inner_area = float(max(1, (inner_bbox[2] - inner_bbox[0]) * (inner_bbox[3] - inner_bbox[1])))
+        return inter_area / inner_area
+
+    @staticmethod
+    def _estimate_deskew_angle(
+        h_mask_crop: np.ndarray, v_mask_crop: np.ndarray
+    ) -> float:
         """
-        Detecta as linhas horizontais (Y) e verticais (X) da grade principal.
-        Retorna (y_lines, x_lines, table_bbox).
+        Estima o ângulo médio de inclinação (em graus, no intervalo [-8°, +8°])
+        a partir dos segmentos horizontais/verticais da máscara local da tabela.
+        """
+        lines = cv2.HoughLinesP(
+            h_mask_crop,
+            rho=1,
+            theta=np.pi / 180.0,
+            threshold=30,
+            minLineLength=max(30, h_mask_crop.shape[1] // 6),
+            maxLineGap=10,
+        )
+        angles: list[float] = []
+        if lines is not None:
+            for line in lines.reshape(-1, 4):
+                x1, y1, x2, y2 = int(line[0]), int(line[1]), int(line[2]), int(line[3])
+                dx = x2 - x1
+                dy = y2 - y1
+                if abs(dx) >= 20:
+                    ang = float(np.degrees(np.arctan2(dy, dx)))
+                    if abs(ang) <= 8.0:
+                        angles.append(ang)
+        if not angles:
+            return 0.0
+        return float(np.median(angles))
+
+    def _project_table_lines(
+        self,
+        h_crop: np.ndarray,
+        v_crop: np.ndarray,
+        min_gap_y: int,
+        min_gap_x: int,
+    ) -> tuple[list[int], list[int]]:
+        """
+        Calcula `rel_y` e `rel_x` por projeção 1D. Se a tabela tiver leve inclinação
+        que achate os picos horizontais (ex.: apenas 1 cluster largo), rotaciona
+        apenas as máscaras binárias pelo ângulo estimado para alinhar os picos.
+        """
+        h_proj = np.sum(h_crop > 0, axis=1)
+        v_proj = np.sum(v_crop > 0, axis=0)
+        rel_y = self._cluster_line_positions(h_proj, min_gap=min_gap_y, ratio_thresh=0.35)
+        rel_x = self._cluster_line_positions(v_proj, min_gap=min_gap_x, ratio_thresh=0.30)
+
+        y_int = self._build_valid_intervals(rel_y, self.min_cell_px)
+        x_int = self._build_valid_intervals(rel_x, self.min_cell_px)
+
+        angle = self._estimate_deskew_angle(h_crop, v_crop)
+        if abs(angle) >= 0.25:
+            ch, cw = h_crop.shape[:2]
+            center = (cw / 2.0, ch / 2.0)
+            rot_mat = cv2.getRotationMatrix2D(center, angle, 1.0)
+            h_rot = cv2.warpAffine(h_crop, rot_mat, (cw, ch), flags=cv2.INTER_NEAREST)
+            v_rot = cv2.warpAffine(v_crop, rot_mat, (cw, ch), flags=cv2.INTER_NEAREST)
+            rel_y_rot = self._cluster_line_positions(
+                np.sum(h_rot > 0, axis=1), min_gap=min_gap_y, ratio_thresh=0.35
+            )
+            rel_x_rot = self._cluster_line_positions(
+                np.sum(v_rot > 0, axis=0), min_gap=min_gap_x, ratio_thresh=0.30
+            )
+            if len(self._build_valid_intervals(rel_y_rot, self.min_cell_px)) > len(y_int):
+                rel_y = rel_y_rot
+            if len(self._build_valid_intervals(rel_x_rot, self.min_cell_px)) > len(x_int):
+                rel_x = rel_x_rot
+
+        return rel_y, rel_x
+
+    def _detect_table_structures(
+        self, img: np.ndarray
+    ) -> List[Tuple[List[int], List[int], BBox]]:
+        """
+        Detecta todas as grades tabulares acima de `multi_table_min_area_ratio`,
+        ordenadas por coordenada Y crescente e com `x_lines` independentes por tabela (T2.1).
+        Opera apenas na máscara binária auxiliar sem dilatar traços da imagem original.
         """
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         h, w = gray.shape
+        total_area = float(max(1, h * w))
 
         # Binarização adaptativa apenas na máscara auxiliar para lidar com sombras
         thresh = cv2.adaptiveThreshold(
             gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 25, 15
         )
 
-        # Extração morfológica de linhas horizontais e verticais
+        # Extração morfológica de linhas horizontais e verticais com pré-dilatação leve
+        # apenas na máscara auxiliar para tolerar ~1-2° de inclinação de linhas finas impressas
         h_kernel_len = max(30, w // 18)
         v_kernel_len = max(30, h // 25)
 
+        # Em OpenCV, getStructuringElement(shape, (width, height)):
+        # - pre_h = (1, 3) => largura 1 px, altura 3 px (dilatação vertical p/ linhas horizontais inclinadas)
+        # - pre_v = (3, 1) => largura 3 px, altura 1 px (dilatação horizontal p/ linhas verticais inclinadas)
         h_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (h_kernel_len, 1))
         v_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, v_kernel_len))
+        pre_h = cv2.getStructuringElement(cv2.MORPH_RECT, (1, 3))
+        pre_v = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 1))
 
-        h_lines_mask = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, h_kernel, iterations=2)
-        v_lines_mask = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, v_kernel, iterations=2)
+        hm_raw = cv2.morphologyEx(
+            cv2.dilate(thresh, pre_h, iterations=1),
+            cv2.MORPH_OPEN,
+            h_kernel,
+            iterations=1,
+        )
+        vm_raw = cv2.morphologyEx(
+            cv2.dilate(thresh, pre_v, iterations=1),
+            cv2.MORPH_OPEN,
+            v_kernel,
+            iterations=1,
+        )
+        h_lines_mask = cv2.bitwise_and(hm_raw, thresh)
+        v_lines_mask = cv2.bitwise_and(vm_raw, thresh)
 
         grid_mask = cv2.add(h_lines_mask, v_lines_mask)
         contours, _ = cv2.findContours(grid_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         if not contours:
+            del gray, thresh, hm_raw, vm_raw, h_lines_mask, v_lines_mask, grid_mask
             raise RuntimeError("Nenhuma estrutura de grade tabular detectada na imagem.")
 
-        # Maior componente conectado corresponde à grade principal (ou sub-tabelas soldadas)
-        main_contour = max(contours, key=cv2.contourArea)
-        tx, ty, tw, th = cv2.boundingRect(main_contour)
+        # Seleciona contornos candidatos com razão de área do bbox >= multi_table_min_area_ratio
+        candidate_rects: list[tuple[int, int, int, int, float]] = []
+        for cnt in contours:
+            tx, ty, tw, th = cv2.boundingRect(cnt)
+            bbox_ratio = (tw * th) / total_area
+            if bbox_ratio >= self.multi_table_min_area_ratio:
+                candidate_rects.append((tx, ty, tw, th, bbox_ratio))
 
-        # Projeções 1D restritas à área da tabela
-        h_proj = np.sum(h_lines_mask[ty : ty + th, tx : tx + tw] > 0, axis=1)
-        v_proj = np.sum(v_lines_mask[ty : ty + th, tx : tx + tw] > 0, axis=0)
-        del gray, thresh, h_lines_mask, v_lines_mask, grid_mask
+        if not candidate_rects:
+            # Fallback para os maiores contornos se nenhum atingir o limiar configurado
+            for cnt in sorted(contours, key=cv2.contourArea, reverse=True)[:5]:
+                tx, ty, tw, th = cv2.boundingRect(cnt)
+                candidate_rects.append((tx, ty, tw, th, (tw * th) / total_area))
 
-        rel_y = self._cluster_line_positions(h_proj, min_gap=max(10, h // 150), ratio_thresh=0.35)
-        rel_x = self._cluster_line_positions(v_proj, min_gap=max(15, w // 80), ratio_thresh=0.30)
+        # Avalia se cada candidato forma grade 2D válida (>= 1 intervalo Y e >= 1 intervalo X)
+        min_gap_y = max(10, h // 150)
+        min_gap_x = max(15, w // 80)
+        valid_candidates: list[tuple[int, int, int, int, float, list[int], list[int]]] = []
 
-        y_lines = [ty + y for y in rel_y]
-        x_lines = [tx + x for x in rel_x]
+        for tx, ty, tw, th, bbox_ratio in candidate_rects:
+            h_crop = h_lines_mask[ty : ty + th, tx : tx + tw]
+            v_crop = vm_raw[ty : ty + th, tx : tx + tw]
+            rel_y, rel_x = self._project_table_lines(h_crop, v_crop, min_gap_y, min_gap_x)
 
-        return y_lines, x_lines, (tx, ty, tx + tw, ty + th)
+            y_lines = [ty + y for y in rel_y]
+            x_lines = [tx + x for x in rel_x]
+
+            y_intervals = self._build_valid_intervals(y_lines, self.min_cell_px)
+            x_intervals = self._build_valid_intervals(x_lines, self.min_cell_px)
+            if len(y_intervals) >= 1 and len(x_intervals) >= 1:
+                valid_candidates.append((tx, ty, tw, th, bbox_ratio, y_lines, x_lines))
+
+        # Filtra contornos aninhados/duplicados apenas entre grades 2D válidas (do maior para o menor)
+        valid_candidates.sort(key=lambda r: r[4], reverse=True)
+        filtered_candidates: list[tuple[int, int, int, int, list[int], list[int]]] = []
+        for tx, ty, tw, th, _, y_lines, x_lines in valid_candidates:
+            cand_bbox: BBox = (tx, ty, tx + tw, ty + th)
+            if any(
+                self._containment_ratio(cand_bbox, (ox, oy, ox + ow, oy + oh)) >= 0.80
+                for ox, oy, ow, oh, _, _ in filtered_candidates
+            ):
+                continue
+            filtered_candidates.append((tx, ty, tw, th, y_lines, x_lines))
+
+        # Ordena por coordenada Y crescente (desempate por X crescente)
+        filtered_candidates.sort(key=lambda r: (r[1], r[0]))
+
+        # Mescla estruturas de grade verticalmente contíguas quando pertencem
+        # a uma mesma tabela contínua fragmentada na máscara (ex.: sub-tabelas fundidas
+        # cuja linha vertical de fronteira sofreu falha de contraste, mas com mesma faixa X
+        # e distância vertical < 1.5x altura média de linha).
+        merged_candidates: list[tuple[int, int, int, int, list[int], list[int]]] = []
+        for cand in filtered_candidates:
+            if not merged_candidates:
+                merged_candidates.append(cand)
+                continue
+            px, py, pw, ph, py_lines, px_lines = merged_candidates[-1]
+            cx, cy, cw, ch, cy_lines, cx_lines = cand
+            prev_bottom = py + ph
+            v_gap = cy - prev_bottom
+            # Sobreposição horizontal entre os dois bounding boxes
+            inter_x = max(0, min(px + pw, cx + cw) - max(px, cx))
+            x_overlap = inter_x / float(max(1, min(pw, cw)))
+            # Altura típica de linha para distinguir grade fundida (gap ~ 1 linha)
+            # de sub-tabelas separadas por espaço em branco + cabeçalho externo (gap > 40 px)
+            prev_intervals = self._build_valid_intervals(py_lines, self.min_cell_px)
+            avg_row_h = (
+                float(np.median([y2 - y1 for y1, y2 in prev_intervals]))
+                if prev_intervals
+                else 25.0
+            )
+            if x_overlap >= 0.85 and v_gap <= max(38.0, avg_row_h * 1.8):
+                nx1 = min(px, cx)
+                ny1 = min(py, cy)
+                nx2 = max(px + pw, cx + cw)
+                ny2 = max(py + ph, cy + ch)
+                ntw, nth = nx2 - nx1, ny2 - ny1
+                h_crop = h_lines_mask[ny1:ny2, nx1:nx2]
+                v_crop = vm_raw[ny1:ny2, nx1:nx2]
+                rel_y, rel_x = self._project_table_lines(h_crop, v_crop, min_gap_y, min_gap_x)
+                ny_lines = [ny1 + y for y in rel_y]
+                nx_lines = [nx1 + x for x in rel_x]
+                merged_candidates[-1] = (nx1, ny1, ntw, nth, ny_lines, nx_lines)
+            else:
+                merged_candidates.append(cand)
+
+        detected_structures: List[Tuple[List[int], List[int], BBox]] = [
+            (y_lines, x_lines, (tx, ty, tx + tw, ty + th))
+            for tx, ty, tw, th, y_lines, x_lines in merged_candidates
+        ]
+
+        del gray, thresh, hm_raw, vm_raw, h_lines_mask, v_lines_mask, grid_mask
+
+        if not detected_structures:
+            raise RuntimeError("Nenhuma estrutura de grade tabular válida (linhas x colunas) detectada.")
+
+        return detected_structures
+
+    def detect_tables(
+        self, img: np.ndarray, *, encode_b64: bool = True
+    ) -> List[DetectedTable]:
+        """
+        Detecta e extrai todas as tabelas da imagem ordenadas por Y crescente (`table_index=1..N`).
+        """
+        structures = self._detect_table_structures(img)
+        tables: List[DetectedTable] = []
+        for idx, (y_lines, x_lines, table_bbox) in enumerate(structures, start=1):
+            rows = self.extract_grid_rows(img, y_lines, x_lines, encode_b64=encode_b64)
+            tables.append(
+                DetectedTable(
+                    table_index=idx,
+                    bbox=table_bbox,
+                    y_lines=y_lines,
+                    x_lines=x_lines,
+                    rows=rows,
+                )
+            )
+        return tables
+
+    def detect_grid_coordinates(
+        self, img: np.ndarray
+    ) -> Tuple[List[int], List[int], Tuple[int, int, int, int]]:
+        """
+        Detecta as linhas horizontais (Y) e verticais (X) da primeira grade tabular.
+        Mantido por compatibilidade retroativa; para múltiplas tabelas, use `detect_tables()`.
+        """
+        structures = self._detect_table_structures(img)
+        return structures[0]
 
     def compute_ink_density(self, cell_roi: np.ndarray) -> float:
         """
@@ -350,6 +574,10 @@ class VisionGridProcessor:
         table_bbox: Tuple[int, int, int, int],
         col0_text_reader: Callable[[GridCellCrop], str],
         alerts_out: Optional[List[Alert]] = None,
+        *,
+        table_index: int = 1,
+        starting_block_index: int = 1,
+        min_prev_block_bottom_y: int = 0,
     ) -> Tuple[List[LogicalBlockCrops], Optional[PeripheralZoneCrop], List[GridRowCrops]]:
         """
         Quebra dinamicamente a matriz de linhas em sub-blocos usando a âncora
@@ -367,7 +595,11 @@ class VisionGridProcessor:
         current_header_row: Optional[GridRowCrops] = None
         current_data_rows: List[GridRowCrops] = []
         unanchored_row_indices: list[int] = []
-        last_y_cursor = max(0, table_bbox[1] - int(img.shape[0] * 0.08))
+        last_y_cursor = max(
+            0,
+            min_prev_block_bottom_y,
+            table_bbox[1] - int(img.shape[0] * 0.08),
+        )
 
         def _flush_block() -> None:
             nonlocal current_header_row, current_data_rows, last_y_cursor
@@ -377,8 +609,8 @@ class VisionGridProcessor:
                 p_crops = self.extract_peripheral_crops(img, table_bbox, (by1, by2), last_y_cursor)
                 blocks.append(
                     LogicalBlockCrops(
-                        block_index=len(blocks) + 1,
-                        table_index=1,
+                        block_index=starting_block_index + len(blocks),
+                        table_index=table_index,
                         header_row_idx=current_header_row.row_idx,
                         y_range=(by1, by2),
                         bbox=(table_bbox[0], by1, table_bbox[2], by2),
@@ -400,8 +632,8 @@ class VisionGridProcessor:
                             severity="warning",
                             source="vision",
                             message=(
-                                f"Linha row_idx={row.row_idx} não possui célula com col_idx=0 "
-                                "e foi ignorada na segmentação."
+                                f"Tabela table_index={table_index}, linha row_idx={row.row_idx} "
+                                "não possui célula com col_idx=0 e foi ignorada na segmentação."
                             ),
                         )
                     )
@@ -430,25 +662,25 @@ class VisionGridProcessor:
                         severity="warning",
                         source="vision",
                         message=(
-                            "Linhas com conteúdo manuscrito detectadas fora de blocos ancorados: "
-                            f"row_idx={unanchored_row_indices}."
+                            f"Tabela table_index={table_index}: linhas com conteúdo manuscrito "
+                            f"detectadas fora de blocos ancorados: row_idx={unanchored_row_indices}."
                         ),
                     )
                 )
-            if not blocks and any(not cell.is_empty for r in rows for cell in r.cells):
+            if not blocks and not footer_rows and any(not cell.is_empty for r in rows for cell in r.cells):
                 alerts_out.append(
                     Alert(
                         rule_id="no_logical_blocks_detected",
                         severity="warning",
                         source="vision",
                         message=(
-                            "Células preenchidas detectadas, mas nenhum bloco lógico foi "
-                            "segmentado a partir da âncora configurada."
+                            f"Tabela table_index={table_index}: células preenchidas detectadas, "
+                            "mas nenhum bloco lógico foi segmentado a partir da âncora configurada."
                         ),
                     )
                 )
 
-        title_crop = self._build_title_crop(img, table_bbox)
+        title_crop = self._build_title_crop(img, table_bbox) if table_index == 1 else None
         return blocks, title_crop, footer_rows
 
     def process(
@@ -459,43 +691,44 @@ class VisionGridProcessor:
         col0_text_reader: Optional[Callable[[GridCellCrop], str]] = None,
         encode_crops_b64: bool = True,
     ) -> VisionResult:
-        """Executa normalização, detecção da grade, recorte seguro e segmentação em `VisionResult`."""
+        """Executa normalização, detecção de múltiplas tabelas, recorte seguro e segmentação em `VisionResult`."""
         img, rotation_applied, scale_factor = self.normalize_image(
             image_bytes, force_rotate_deg=force_rotate_deg
         )
         h, w = img.shape[:2]
         jpeg_bytes = self.encode_jpeg_bytes(img)
-        y_lines, x_lines, table_bbox = self.detect_grid_coordinates(img)
-        grid_rows = self.extract_grid_rows(img, y_lines, x_lines, encode_b64=encode_crops_b64)
-        table = DetectedTable(
-            table_index=1,
-            bbox=table_bbox,
-            y_lines=y_lines,
-            x_lines=x_lines,
-            rows=grid_rows,
-        )
+        tables = self.detect_tables(img, encode_b64=encode_crops_b64)
+        first_table_bbox = tables[0].bbox
+        title_crop = self._build_title_crop(img, first_table_bbox)
 
         alerts: list[Alert] = []
+        blocks: list[LogicalBlockCrops] = []
+        footer_rows: list[GridRowCrops] = []
+
         if col0_text_reader is not None:
-            blocks, title_crop, footer_rows = self.segment_logical_blocks(
-                img,
-                grid_rows,
-                table_bbox,
-                col0_text_reader,
-                alerts_out=alerts,
-            )
-            for block in blocks:
-                if block.bbox is None:
-                    block.bbox = (
-                        table_bbox[0],
-                        block.y_range[0],
-                        table_bbox[2],
-                        block.y_range[1],
-                    )
-        else:
-            blocks = []
-            footer_rows = []
-            title_crop = self._build_title_crop(img, table_bbox)
+            prev_table_bottom_y = 0
+            for table in tables:
+                table_blocks, _, table_footers = self.segment_logical_blocks(
+                    img,
+                    table.rows,
+                    table.bbox,
+                    col0_text_reader,
+                    alerts_out=alerts,
+                    table_index=table.table_index,
+                    starting_block_index=len(blocks) + 1,
+                    min_prev_block_bottom_y=prev_table_bottom_y,
+                )
+                for block in table_blocks:
+                    if block.bbox is None:
+                        block.bbox = (
+                            table.bbox[0],
+                            block.y_range[0],
+                            table.bbox[2],
+                            block.y_range[1],
+                        )
+                blocks.extend(table_blocks)
+                footer_rows.extend(table_footers)
+                prev_table_bottom_y = max(prev_table_bottom_y, table.bbox[3])
 
         return VisionResult(
             image_width=w,
@@ -503,7 +736,7 @@ class VisionGridProcessor:
             rotation_applied=rotation_applied,
             scale_factor=scale_factor,
             normalized_image_jpeg=jpeg_bytes,
-            tables=[table],
+            tables=tables,
             blocks=blocks,
             title_crop=title_crop,
             footer_rows=footer_rows,

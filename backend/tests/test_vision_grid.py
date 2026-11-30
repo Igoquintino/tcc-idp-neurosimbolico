@@ -26,6 +26,7 @@ from app.pipeline.vision_grid import VisionGridProcessor
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 PROFILE_PATH = BACKEND_DIR / "profiles" / "zootecnia_controle_semanal.json"
 REAL_FICHA_PATH = BACKEND_DIR / "docs" / "image" / "Ficha_de_controle_semanal_2.jpeg"
+OUTRA_FICHA_PATH = BACKEND_DIR / "docs" / "image" / "Outra_ficha_de_controle_semanal.jpeg"
 
 
 def _load_default_profile() -> dict:
@@ -648,3 +649,167 @@ def test_real_ficha_smoke_resizes_to_2500_t2_11() -> None:
     assert max(result.image_width, result.image_height) == 2500
     assert result.normalized_image_jpeg.startswith(b"\xff\xd8\xff")
     assert len(result.tables) == 1
+
+
+# ---- 5. T2.1 — Múltiplas tabelas ordenadas por Y e x_lines por tabela (INV-03, INV-04, INV-10) ----
+
+
+def _draw_table_on_canvas(
+    img: np.ndarray,
+    x_lines: list[int],
+    y_lines: list[int],
+    *,
+    line_thickness: int = 3,
+    line_color: tuple[int, int, int] = (0, 0, 0),
+    filled_cells: list[tuple[int, int]] | None = None,
+) -> None:
+    x_min, x_max = x_lines[0], x_lines[-1]
+    y_min, y_max = y_lines[0], y_lines[-1]
+    if filled_cells:
+        for r_idx, c_idx in filled_cells:
+            cx1, cx2 = x_lines[c_idx], x_lines[c_idx + 1]
+            cy1, cy2 = y_lines[r_idx], y_lines[r_idx + 1]
+            mx = max(4, (cx2 - cx1) // 4)
+            my = max(4, (cy2 - cy1) // 4)
+            cv2.line(img, (cx1 + mx, cy1 + my), (cx2 - mx, cy2 - my), (20, 20, 20), max(2, line_thickness))
+            cv2.line(img, (cx1 + mx, cy2 - my), (cx2 - mx, cy1 + my), (20, 20, 20), max(2, line_thickness))
+    for y in y_lines:
+        cv2.line(img, (x_min, y), (x_max, y), line_color, line_thickness)
+    for x in x_lines:
+        cv2.line(img, (x, y_min), (x, y_max), line_color, line_thickness)
+
+
+def test_detect_multiple_tables_synthetic_and_real_t2_1() -> None:
+    profile = _load_default_profile()
+    processor = VisionGridProcessor(profile)
+
+    # Imagem 800x1200 com 3 tabelas separadas verticalmente e x_lines deslocados em X
+    img = np.full((1200, 800, 3), 255, dtype=np.uint8)
+    t1_x = [60, 180, 320, 480, 640]
+    t1_y = [100, 160, 220, 280]
+    t2_x = [110, 250, 410, 570, 710]
+    t2_y = [450, 510, 570, 630]
+    t3_x = [40, 150, 290, 450, 610]
+    t3_y = [800, 860, 920, 980]
+
+    _draw_table_on_canvas(img, t1_x, t1_y, filled_cells=[(0, 0), (1, 0), (2, 1)])
+    _draw_table_on_canvas(img, t2_x, t2_y, filled_cells=[(0, 0), (1, 0), (2, 2)])
+    _draw_table_on_canvas(img, t3_x, t3_y, filled_cells=[(0, 0), (1, 0), (2, 3)])
+
+    raw_bytes = _encode_image(img, ".png")
+    res = processor.process(
+        raw_bytes,
+        col0_text_reader=lambda c: "GAIOLA" if c.row_idx == 0 else str(c.row_idx),
+    )
+
+    assert len(res.tables) == 3
+    assert [t.table_index for t in res.tables] == [1, 2, 3]
+    # Ordenadas por Y crescente
+    assert res.tables[0].bbox[1] < res.tables[1].bbox[1] < res.tables[2].bbox[1]
+    # x_lines específicos por tabela (deslocados em X entre T1, T2 e T3)
+    assert abs(res.tables[0].x_lines[0] - 60) <= 5
+    assert abs(res.tables[1].x_lines[0] - 110) <= 5
+    assert abs(res.tables[2].x_lines[0] - 40) <= 5
+    assert all(len(t.rows) == 3 for t in res.tables)
+
+    # Blocos lógicos segmentados ao longo de todas as 3 tabelas
+    assert len(res.blocks) == 3
+    assert [b.block_index for b in res.blocks] == [1, 2, 3]
+    assert [b.table_index for b in res.blocks] == [1, 2, 3]
+    for b, t in zip(res.blocks, res.tables):
+        assert b.bbox is not None
+        assert b.bbox[0] == t.bbox[0] and b.bbox[2] == t.bbox[2]
+        # top_header periférico não invade a tabela anterior
+        for pc in b.peripheral_crops:
+            if pc.zone_name == "top_header" and t.table_index > 1:
+                prev_table = res.tables[t.table_index - 2]
+                assert pc.bbox[1] >= prev_table.bbox[3]
+
+
+def test_multi_table_min_area_ratio_from_profile_inv04() -> None:
+    # Valores inválidos (<= 0 ou > 1) devem falhar rapidamente
+    bad_low = _make_custom_domain_profile()
+    bad_low["layout"]["vision"]["multi_table_min_area_ratio"] = 0.0
+    with pytest.raises(ValueError):
+        VisionGridProcessor(bad_low)
+
+    bad_high = _make_custom_domain_profile()
+    bad_high["layout"]["vision"]["multi_table_min_area_ratio"] = 1.05
+    with pytest.raises(ValueError):
+        VisionGridProcessor(bad_high)
+
+    # Imagem 1000x1000 (área = 1_000_000):
+    # - Tabela principal: 600x200 = 120_000 (ratio = 0.12)
+    # - Mini-grade: 200x150 = 30_000 (ratio = 0.03)
+    img = np.full((1000, 1000, 3), 255, dtype=np.uint8)
+    _draw_table_on_canvas(img, [100, 300, 500, 700], [100, 170, 240, 300], filled_cells=[(0, 0), (1, 0)])
+    _draw_table_on_canvas(img, [100, 200, 300], [600, 675, 750], filled_cells=[(0, 0), (1, 0)])
+    raw_bytes = _encode_image(img, ".png")
+
+    prof_default = _make_custom_domain_profile()
+    prof_default["layout"]["vision"]["multi_table_min_area_ratio"] = 0.05
+    proc_005 = VisionGridProcessor(prof_default)
+    assert proc_005.multi_table_min_area_ratio == pytest.approx(0.05)
+    res_005 = proc_005.process(raw_bytes, encode_crops_b64=False)
+    assert len(res_005.tables) == 1
+
+    prof_small = _make_custom_domain_profile()
+    prof_small["layout"]["vision"]["multi_table_min_area_ratio"] = 0.02
+    proc_002 = VisionGridProcessor(prof_small)
+    assert proc_002.multi_table_min_area_ratio == pytest.approx(0.02)
+    res_002 = proc_002.process(raw_bytes, encode_crops_b64=False)
+    assert len(res_002.tables) == 2
+    assert [t.table_index for t in res_002.tables] == [1, 2]
+
+
+def test_multi_table_alerts_have_vision_source_inv10() -> None:
+    profile = _load_default_profile()
+    processor = VisionGridProcessor(profile)
+
+    img = np.full((1200, 800, 3), 255, dtype=np.uint8)
+    t1_x, t1_y = [60, 200, 360, 520], [80, 140, 200, 260]
+    t2_x, t2_y = [60, 200, 360, 520], [440, 500, 560, 620]
+    t3_x, t3_y = [60, 200, 360, 520], [800, 860, 920, 980]
+
+    _draw_table_on_canvas(img, t1_x, t1_y, filled_cells=[(0, 0), (1, 0), (2, 1)])
+    _draw_table_on_canvas(img, t2_x, t2_y, filled_cells=[(0, 0), (1, 1), (2, 1)])
+    _draw_table_on_canvas(img, t3_x, t3_y, filled_cells=[(0, 0), (1, 0), (2, 1)])
+
+    def reader(cell: GridCellCrop) -> str:
+        # Tabela 2 está na faixa Y [440, 620]: simula ausência de âncora GAIOLA na tabela 2
+        if 400 <= cell.bbox[1] <= 650:
+            return "99"
+        return "GAIOLA" if cell.row_idx == 0 else "1"
+
+    res = processor.process(_encode_image(img, ".png"), col0_text_reader=reader)
+    assert len(res.tables) == 3
+    # Tabelas 1 e 3 preservam seus blocos lógicos!
+    assert len(res.blocks) == 2
+    assert [b.block_index for b in res.blocks] == [1, 2]
+    assert [b.table_index for b in res.blocks] == [1, 3]
+
+    rule_ids = {a.rule_id for a in res.alerts}
+    assert "unanchored_rows_detected" in rule_ids
+    assert "no_logical_blocks_detected" in rule_ids
+    assert all(a.source == "vision" for a in res.alerts)
+    assert any("table_index=2" in a.message or "tabela 2" in a.message.lower() for a in res.alerts)
+
+
+@pytest.mark.skipif(not OUTRA_FICHA_PATH.is_file(), reason="Imagem local ignorada no git")
+def test_real_outra_ficha_detects_three_separate_tables_t2_1() -> None:
+    processor = VisionGridProcessor(_load_default_profile())
+    res = processor.process(
+        OUTRA_FICHA_PATH.read_bytes(),
+        col0_text_reader=lambda c: "GAIOLA" if c.row_idx == 0 else "1",
+        encode_crops_b64=False,
+    )
+    assert len(res.tables) == 3
+    assert [t.table_index for t in res.tables] == [1, 2, 3]
+    assert res.tables[0].bbox[1] < res.tables[1].bbox[1] < res.tables[2].bbox[1]
+    for table in res.tables:
+        assert len(table.rows) >= 8
+        assert len(table.x_lines) >= 7  # 6 colunas => 7 linhas verticais
+        assert len(table.rows[0].cells) == 6
+    assert len(res.blocks) == 3
+    assert [b.block_index for b in res.blocks] == [1, 2, 3]
+    assert [b.table_index for b in res.blocks] == [1, 2, 3]
