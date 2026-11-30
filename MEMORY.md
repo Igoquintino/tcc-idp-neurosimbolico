@@ -1,0 +1,40 @@
+# MEMORY.md — Memória Operacional de Sessões (`tcc-idp-neurosimbolico`)
+
+> **Função:** caderno vivo de aprendizados práticos, correções do autor e armadilhas técnicas descobertas durante o desenvolvimento.
+> **Não confundir com:** `docs/registro_modificacoes.md` (histórico de arquivos) nem `auditoria_tcc.md` (decisões científicas do TCC).
+> **Regra de manutenção:** manter enxuto (idealmente < 120 linhas). Registrar apenas regras acionáveis que evitam repetir um erro na próxima sessão.
+
+---
+
+## 1. Preferências do autor (nunca violar)
+
+- **CSS puro no frontend:** nunca sugerir nem instalar Tailwind CSS ou bibliotecas de UI pesadas; usar `tokens.css` e `components.css`.
+- **Sem auto-correção silenciosa:** sempre preservar `raw_value` intacto e emitir alertas (`warning`/`error`) em vez de alterar valores automaticamente.
+- **Imagens reais de teste:** nunca versionar JPEGs de `backend/docs/image/` no Git (permanecem apenas locais por LGPD).
+- **Perguntar antes de grandes mudanças estruturais:** não alterar a árvore congelada sem aprovação explícita.
+
+---
+
+## 2. Armadilhas técnicas descobertas (Backend & Docker)
+
+- **Python 3.12.3 único:** o ambiente local e o `.venv` operam em Python 3.12.3 (paridade com `python:3.12.3-slim`); não gerar lockfile em outra versão.
+- **Modo mock no Docker:** `backend/Dockerfile` não copia `tests/` para a imagem; rodar com `MOCK_EXTERNAL_APIS=true` no container exige o volume `./backend/tests:/app/tests`.
+- **Validação de perfis sem pacote extra:** `profile_loader.py` foi implementado com stdlib + Pydantic, dispensando a dependência `jsonschema`.
+- **OCR local sem PaddlePaddle:** usar exclusivamente `rapidocr-onnxruntime` (`det`, `cls`, `rec` em ONNX) para respeitar o limite de RAM < 512 MB.
+
+---
+
+## 3. Armadilhas técnicas descobertas (Frontend & Testes)
+
+- **Self-host estrito (LGPD):** fontes Fira Sans / Fira Code entram via `@fontsource/*`; nunca adicionar links de Google Fonts ou CDNs externos.
+- **Testes Vitest/RTL:** ao testar rotas que disparam `useJobPolling` (ex.: `/documentos/:jobId`), mockar `fetch` explicitamente para evitar avisos de `act(...)`.
+- **Acessibilidade em tabela e upload:** nunca indicar estado apenas por cor (usar ícone Lucide + cor + `aria-label`); atenção a foco duplo em `.sr-only-input` e contraste de `--color-primary` no modo escuro.
+
+---
+
+## 4. Lições de sessões recentes (append contínuo)
+
+<!-- Formato: - **[DD/MM/AAAA | Tema]:** regra curta e acionável. -->
+- **[27/11/2026 | Visão/Storage]:** Ao normalizar imagens (`T2.11`), preservar JPEG válido byte a byte quando não houver rotação, conversão PNG/WebP nem redimensionamento > 2500 px.
+- **[30/11/2026 | Testes de RAM / Linux `ru_maxrss`]:** Ao medir `ru_maxrss` (`RUSAGE_SELF`) de uma etapa isolada em subprocesso chamado pelo `pytest` no Linux, usar um processo *launcher* Python intermediário limpo (`python -c` chamando `subprocess.run`) para evitar que o `hiwater_rss` acumulado da suíte do `pytest` seja herdado pelo processo filho.
+

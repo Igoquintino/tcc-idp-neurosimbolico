@@ -1,10 +1,8 @@
 # agente.md — Guia de consulta do projeto `tcc-idp-neurosimbolico`
 
-> **Para quem é:** qualquer agente de IA ou pessoa que vá mexer neste repositório.
-> **Origem:** juntei a auditoria técnica de 24/11/2026 (`docs/auditoria/01..06`, commit `b635bfe`) com as correções feitas em 25/11/2026.
+> **Para quem é:** qualquer agente de IA ou pessoa que vá mexer neste repositório (`AGENTS.md` é link simbólico deste arquivo).
 > **Toda modificação** (código, configuração, docs, perfis, agentes, este arquivo) é registrada com **data, hora e motivo** em [`docs/registro_modificacoes.md`](./docs/registro_modificacoes.md). Veja a seção 10.7.
-> **Regra de ouro:** este arquivo é o **resumo** para consulta rápida. Os detalhes completos ficam em [`docs/auditoria/`](./docs/auditoria/README.md), e a especificação científica fica em [`pipeline_tcc.md`](./pipeline_tcc.md) e [`auditoria_tcc.md`](./auditoria_tcc.md) (log de decisões).
-
+> **Onde fica cada coisa:** regras fixas aqui; memória de sessões em [`MEMORY.md`](./MEMORY.md); status dos achados e histórico de invariantes em [`docs/auditoria/status_execucao.md`](./docs/auditoria/status_execucao.md); auditoria completa em [`docs/auditoria/`](./docs/auditoria/README.md); especificação científica em [`pipeline_tcc.md`](./pipeline_tcc.md) e [`auditoria_tcc.md`](./auditoria_tcc.md).
 ---
 
 ## 1. O que é o projeto
@@ -155,88 +153,11 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 
 ---
 
-## 7. Status dos achados da auditoria (atualizado em 27/11/2026)
+## 7. Status e 8. Backlog resumido
 
-### Resolvidos
-
-| Achado | Resolução |
-|--------|-----------|
-| **D1** Runtime de OCR local (decisão arquitetural) | Fechada no Log #32 (`auditoria_tcc.md`): adotado **`rapidocr-onnxruntime`** (`det`, `cls` e `rec` em ONNX sem dependência do `paddlepaddle`), desbloqueando T0.4, T3.1 e T3.2 |
-| **D5 / T0.3** Alinhamento do Python local para 3.12.3 | Fechada no Log #32 (`auditoria_tcc.md`): `/usr/bin/python3` e `.venv/bin/python` verificados exclusivamente em **Python 3.12.3**, em paridade com `python:3.12.3-slim` (resta limpar/recongelar `requirements.txt` em T0.4/T9.1) |
-| **M9** Variante `□ \|` = 5 nas `tally_rules` | Movido `square_plus_stroke: 5` para `tally_rules.stroke_values` em `OVOS_INT` e adicionado em `OVOS_QUEB` no Perfil #01 (T1.4, `6fa0fb3`) |
-| CORS configurável, MIME/limite de upload e alias `/processar` | `create_app()` com `CORSMiddleware` via `Settings`, validação de MIME/formato Pillow e leitura limitada a `max_bytes + 1` (T1.8 `c22ed70`) + alias `POST /processar` (T1.9 `db63d78`) — **Fase F1 100% concluída** |
-| Workspace de revisão HITL em modo mock (`useJobPolling`, `ProcessingStatus`, `AuditTable`, `ImageViewer`) | Polling com backoff (1,5 s–5 s), 4 etapas reais e alertas acionáveis (T7.3 `5d692aa`), `AuditTable` schema-driven com 5 estados acessíveis (T7.4 `e6abfc0`) e `ImageViewer` com zoom/pan e centralização sincronizada da `crop_coordinates` em `ReviewPage` (T7.5 `8996426`) |
-| Base do Frontend + `ProfileSelector` e `ImageUpload` | Rotas `/`, `/documentos/:jobId`, `/perfis`, `tokens.css`, fontes Fira Sans/Fira Code em *self-host* via `@fontsource/*`, `api/client.js` (T7.1 `61b17a3`) e componentes acessíveis de perfil/upload na página inicial (T7.2 `a5a6e46`) |
-| **M7** Rotas da API para revisão e log de correções | `routers/health.py`, `profiles.py`, `documents.py`, `errors.py` (`ErrorResponse`) e `orchestrator.py` *stub* assíncrono com `BackgroundTasks` (T1.6 `d58fbf7`, T1.7 `6ed0868`) |
-| Validação e hash de perfis (`profile.schema.json`) | `profile.schema.json` (`auto_correct: const false`) + `profile_loader.py` com cache e SHA-256 (T1.3, `ab9e4a1`) |
-| **M8** Persistência de jobs e log de correções | `storage.py` com `status.json`, `result.json` atômico e `corrections.jsonl` append-only preservando `raw_value` (T1.5, `3507e46`) |
-| `/api/health` com `mock_mode` fixo e sem teste | `config.py` (pydantic-settings, `SecretStr`, falha rápida) + `test_health.py` (T1.2, `10fdcbe`) |
-| **C1** Chaves reais em texto puro | Chaves revogadas e regeneradas pelo autor; as novas estão só no `.env`. O `teste_api.py` lê `OPENROUTER_API_KEY` do ambiente. `organização.txt` e `teste_api.py` continuam no `.gitignore` |
-| `.gitignore` ignorava a si mesmo | Linha removida; regras novas: `.env.*` com `!.env.example`, `backend/data/`, `backend/models/*.onnx`, `debug_overlay_*.jpg`, `frontend/.env*`, `.ruff_cache/` |
-| `.dockerignore` com nome inválido (espaços no fim) e vazio na raiz | Removido; criado `backend/.dockerignore` (o contexto de build do compose é `./backend`) |
-| Dockerfile copiava `tests/` para a imagem | `COPY ./tests` removido (em dev o diretório entra por volume) |
-| `.env.example` incompleto e sem quebra de linha final | Completo, conforme o doc 05 §6 |
-| **A1 / M5 / M6** Schemas divergentes | `schemas.py` trocado pelo contrato do doc 03 §2 (importação verificada) |
-| Sem imagens de teste | 5 imagens em `backend/docs/image/` + README com inventário e regra LGPD (T0.7, `18d1d95`). Os JPEG **não** são versionados até checar o EXIF/GPS e o autor confirmar origem e consentimento |
-| **C2** `main.py` vazio | App FastAPI mínimo com `GET /api/health` (T0.5, `0a0cf7d`) |
-| **A6** Frontend sem manifesto | `package.json`, `index.html`, `vite.config.js`, `App.jsx` mínimo, sem recurso externo (T0.6, `6e39752`) |
-| Higiene do `auditoria_tcc.md` | Cabeçalhos, `[cite]`, árvore e `noul`/`choice`/`score` corrigidos; Log #31 (T0.8, `2394a20`) |
-| Arquivos de saneamento sem commit | Commit base `bd59b01` |
-
-### Em aberto (por prioridade)
-
-| ID | Sev. | Achado | Task |
-|----|:----:|--------|------|
-| C3 | 🔴 | `rapidocr-onnxruntime` definido (D1, Log #32), ainda pendente de instalação em `requirements.txt` + pesos ONNX / `download_models.py` | T0.4, T3.1–T3.2 |
-| C4 | 🔴 | Contradição PP-StructureV3 × "sem PaddlePaddle" | D2, T9.5 |
-| C5 | 🔴 | `vision_grid` usa só o maior contorno: tabelas separadas somem sem aviso | T2.1, T2.2 |
-| A2 | 🟠 | Sem auto-orientação nem deskew (foto a 180° falha) | T2.4, T2.5 |
-| A3 | 🟠 | Índice de coluna desalinha quando uma faixa estreita é pulada (`row.cells[0]` ≠ coluna 0) | T2.3 |
-| A4 | 🟠 | Não existe `column_map` (`col_idx` → `canonical_name`) | T2.6 |
-| A5 | 🟠 | Avaliador de regras seguro inexistente | T4.1 |
-| A7 | 🟠 | `requirements.txt` ainda congelado no ambiente 3.13 anterior (D5/T0.3 resolvidos: local e `.venv` já operam em 3.12.3) | T0.4, T9.1 |
-| M1 | 🟡 | Padding do recorte invade as células vizinhas | T2.7 |
-| M2 | 🟡 | Histograma de projeção citado no TCC não está implementado | T2.10 |
-| M3 | 🟡 | Margem vertical fixa em 90° (testar 90° e 270°) | T2.8 |
-| M4 | 🟡 | Limiares *hardcoded* no `vision_grid` (mover para `layout.vision`) | T2.9 |
-| M10/M11 | 🟡 | `requirements` com pacotes sem uso (`asarPy`, `cloudpickle`, `opentelemetry-api`, `scikit-learn`/`scipy` pesados); `pandas` citado mas desnecessário (usar `csv` da stdlib) | T0.4 |
-| M12 | 🟡 | Confirmar se a Cloudflare aceita `seed` e `response_format` | T3.7 |
-| — | 🔵 | `auditoria_tcc.md`: reavaliar o Log #04 (o Jev aceita `image_url`) | T5.4 |
-| — | 🟡 | EXIF/GPS dos JPEG de teste não verificado; origem e consentimento a confirmar pelo autor (revisão S1) | autor |
-| — | 🟡 | Fixtures do mock em `backend/tests/fixtures` (fora da imagem Docker): exigência do volume `./backend/tests:/app/tests` documentada; caminho configurável no `config.py` agendado para a F9 (decisão do autor, 26/11) | F9 |
-| — | 🔵 | Ressalvas S2: na F9, produção exigirá `MOCK_EXTERNAL_APIS` explícito (ou padrão `false`) para não rodar simulado sem aviso (decisão do autor, 26/11); placeholder comparado com maiúsculas/minúsculas; `env_file=.env` relativo ao diretório de trabalho *(nota sobre fontes self-hosted resolvida na T7.1 `61b17a3`)* | F9 |
-| — | 🔵 | Ressalvas do S1: dia da semana do Log #31 (25/11 = quarta); texto de `score` (critérios ordinais) e `probabilities` do `choice`; identificadores indiretos (disciplina/grupo, mão/roupa) no README das imagens; grep de segredo com padrão `cfut_[A-Za-z0-9]{20}` | próximo lote N1 |
-| — | 🔵 | Ressalvas S5: parada dupla de `Tab`/foco em `.sr-only-input` e reset de rotação/`dragLeave` em `ImageUpload.jsx` (`T7.7`/F7); contraste de `--color-primary` no modo escuro/hover em `tokens.css` (F7); repasse de `force_rotation` e conversão PNG/WebP → JPEG na normalização de imagem (`T2.4`/`T2.11`) | F7 / F2 |
-| — | 🔵 | Ressalvas S6: exibir `document_alerts` e `footer_notes` em `ReviewPage.jsx` (`T7.6`/`T7.8`); listener `wheel` não-passivo opcional em `ImageViewer.jsx` (`T7.7`); mockar `fetch` no teste legado de `/documentos/:jobId` em `routing_and_lgpd.test.jsx` para silenciar aviso `act(...)` | F7 |
-
----
-
-## 8. Backlog resumido (completo em `docs/auditoria/06_backlog_tasks.md`)
-
-```text
-F0 Saneamento ─▶ F1 Contratos + API esqueleto ─┬─▶ F2 Visão ─▶ F3 Extração ─▶ F4 Simbólica ─┬─▶ F5 Jev ─▶ F6 CSV ─▶ F7
-                                               └─▶ F7 Frontend (paralelo, em modo mock)   └────────────▶ F6
-F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
-```
-
-| Fase | Prioridade | Esforço | Itens-chave |
-|------|:----------:|:-------:|-------------|
-| F0 Saneamento | P0 | ~2 d | T0.3 ✅ Python 3.12.3 · T0.4 requirements prod/dev + `rapidocr-onnxruntime` (D1 ✅) · **T0.5 ✅ `main.py` com `/api/health`** · T0.6 ✅ frontend mínimo · T0.7 ✅ README das imagens · T0.8 ✅ higiene do `auditoria_tcc.md` |
-| F1 Contratos/API | P1 | ~4 d | `config.py`, `profile.schema.json` + loader, `storage.py`, routers com fixtures, orchestrator *stub*, CORS e limite de upload, alias `/processar` |
-| F2 Visão | P1 | ~6 d | Múltiplas tabelas, `ink_outside_grid`, `col_idx`, orientação, deskew, `column_map`, recorte sem vizinhos, limiares do perfil |
-| F3 Extração | P1 | ~5 d | `download_models.py` + SHA-256, wrapper ONNX, roteador, cliente Cloudflare em lote, mosaico *few-shot*, teste de LGPD, mock |
-| F4 Simbólica | P1 | ~4 d | `rule_engine` (AST), regex/sanitizador só em `parsed_value`, Jaro-Winkler, regras de linha e de faixa, metadados de bloco |
-| F5 Jev | P1 | ~3 d | Cliente Decisions, templates do perfil, regra de `needs_review`, falha → `jev_unavailable` |
-| F6 CSV | P1 | ~1,5 d | Dois modos, precedência de valores, `Content-Disposition` |
-| F7 Frontend | P1 | ~7 d | Rotas, upload, polling, `AuditTable`, `ImageViewer`, `CellInspector`, teclado (Tab/J/K/Enter/E/Esc), `ExportBar`, eventos de UX |
-| F8 Avaliação | P2 | ~6 d | Ground truth (≥ 20 fichas, transcrição dupla), CER/F1, ECE/Brier, *ablation*, baseline manual + ChatGPT, custo |
-| F9 Deploy | P2 | ~2 d | Dockerfile/compose de produção (usuário não-root, healthcheck), CI (ruff + pytest mock), README, atualizar `pipeline_tcc.md` |
-
-**Total MVP 1 (P0 + P1): ~28 dias ideais. Com P2: ~40 dias.**
-
-**Primeira sprint (marco de saída):** subir o compose, enviar uma foto, ver o progresso, revisar com dados de fixture e baixar um CSV válido, tudo em modo mock.
-
----
+- **Status dos achados e histórico de invariantes:** ver [`docs/auditoria/status_execucao.md`](./docs/auditoria/status_execucao.md).
+- **Backlog completo (73 tasks em F0–F9; ~28 d MVP 1 / ~40 d com P2):** ver [`docs/auditoria/06_backlog_tasks.md`](./docs/auditoria/06_backlog_tasks.md) e matriz 10.2.
+- **Fluxo:** `F0 Saneamento → F1 Contratos/API → (F2 Visão → F3 Extração → F4 Simbólica → F5 Jev → F6 CSV) || F7 Frontend → F8 Avaliação → F9 Deploy`.
 
 ## 9. Definição de pronto (vale para toda task)
 
@@ -245,9 +166,9 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 - [ ] Nenhum segredo, número mágico ou texto de domínio no motor.
 - [ ] Contrato do doc 03 respeitado; se mudou, o doc foi atualizado.
 - [ ] Mudança de arquitetura registrada como novo Log em `auditoria_tcc.md`.
-- [ ] Se tocou um invariante: sinalização 🛡️ feita, teste que prova, tag `[INV-xx]` no commit e linha no registro 10.5.
+- [ ] Se tocou um invariante: sinalização 🛡️ feita, teste que prova, tag `[INV-xx]` no commit e linha em `docs/auditoria/status_execucao.md`.
 - [ ] Verificação real executada (comando + saída) antes de declarar concluído.
-- [ ] Uma linha por modificação em `docs/registro_modificacoes.md`, com data, hora e motivo (seção 10.7).
+- [ ] Uma linha por modificação em `docs/registro_modificacoes.md` (10.7) e lições aprendidas registradas em `MEMORY.md` (10.1).
 
 ---
 
@@ -255,7 +176,7 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 
 ### 10.1 Regras gerais
 
-1. **Leia primeiro:** este arquivo → o doc da auditoria da área (01–06) → a seção correspondente do `pipeline_tcc.md`.
+1. **Leia primeiro:** este arquivo → `MEMORY.md` → `docs/auditoria/status_execucao.md` → o doc da auditoria da área (01–06) → a seção correspondente do `pipeline_tcc.md`.
 2. **Não leia nem imprima** o `.env`. Para testar integrações, use o modo mock ou peça ao autor.
 3. **Não mova nem renomeie** arquivos congelados. Acrescente e registre (🛡️ INV-12).
 4. **Antes de mexer em `vision_grid.py`**, confira os achados C5, A2, A3, M1–M4.
@@ -267,9 +188,10 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
    docker compose run --rm backend pip freeze > backend/requirements.lock.txt   # congelar dentro da imagem 3.12.3
    grep -rE "sk-or-v1-[0-9a-f]{20}|cfut_" --exclude=.env --exclude-dir=.venv --exclude-dir=.git .   # deve voltar vazio
    ```
-6. **Ao terminar uma task:** atualize a seção 7 (mova o achado para "Resolvidos"), marque a task como ✅ na matriz 10.2 e, se tocou um invariante, preencha o registro 10.5.
+6. **Ao terminar uma task:** atualize `docs/auditoria/status_execucao.md` (achados e invariantes) e marque a task como ✅ na matriz 10.2.
 7. **Toda modificação tem data, hora e motivo** em `docs/registro_modificacoes.md` (seção 10.7). Sem linha no registro, a mudança não está pronta.
 8. **Uso automático das skills Superpowers (orquestrador e subagentes):** sempre que uma skill em `/home/igoquintino/.gemini/config/plugins/superpowers/skills/<skill>/SKILL.md` for aplicável à tarefa, leia o `SKILL.md` e aplique seu processo automaticamente (`using-superpowers`, `subagent-driven-development`, `test-driven-development`, `verification-before-completion`, `systematic-debugging`, `requesting-code-review`, `receiving-code-review`, `writing-plans`). O orquestrador também deve instruir explicitamente o uso das skills Superpowers em toda chamada de subagente.
+9. **Loop de memória (`MEMORY.md`):** sempre que o autor corrigir uma abordagem, ou o `revisor-critico` apontar uma ressalva/armadilha recorrente, registre uma regra curta e acionável em `MEMORY.md` antes de encerrar a sessão. Se uma regra de `MEMORY.md` for promovida a decisão oficial ou ficar obsoleta, remova-a para manter o arquivo enxuto.
 
 ### 10.2 Matriz de complexidade das tasks
 
@@ -307,15 +229,15 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | **F2 — Visão** |||||
 | T2.1 | Múltiplas tabelas (C5) | N3 | 🛡️ INV-03 | — |
 | T2.2 | Alerta `ink_outside_grid` | N2 | 🛡️ INV-03, INV-10 | T2.1 |
-| T2.3 | Índice de coluna por `col_idx` (A3) | N2 | 🛡️ INV-03 | — |
+| T2.3 ✅ | Índice de coluna por `col_idx` (A3) | N2 | 🛡️ INV-03, INV-04, INV-10 | — |
 | T2.4 | Auto-orientação 0/90/180/270 (A2) | N3 | 🛡️ INV-08 | D2, T3.2 |
 | T2.5 | Deskew / perspectiva sem dilatação | N3 | 🛡️ INV-03 | T2.1 |
 | T2.6 | `column_map` por Jaro-Winkler no cabeçalho (A4) | N3 | 🛡️ INV-03, INV-04 | T2.3, T3.2 |
-| T2.7 | Recorte sem invadir células vizinhas (M1) | N2 | 🛡️ INV-05 | — |
+| T2.7 ✅ | Recorte sem invadir células vizinhas (M1) | N2 | 🛡️ INV-05 | — |
 | T2.8 | Margem vertical 90°/270° (M3) | N2 | 🛡️ INV-05 | T3.2 |
 | T2.9 | Limiares de `profile.layout.vision` (M4) | N1 | 🛡️ INV-04 | T1.4 |
 | T2.10 | Histograma de projeção: implementar ou documentar (M2) | N2 | — | — |
-| T2.11 | Reduzir para ~2500 px + `VisionResult` | N2 | 🛡️ INV-08 | — |
+| T2.11 ✅ | Reduzir para ~2500 px + `VisionResult` | N2 | 🛡️ INV-08, INV-11 | — |
 | **F3 — Extração** |||||
 | T3.1 | `download_models.py` + manifest SHA-256 (`det`/`cls`/`rec` ONNX) | N2 | 🛡️ INV-09 | D1 ✅ (Log #32) |
 | T3.2 | Wrapper OCR ONNX (`rapidocr-onnxruntime`, *lazy singleton*) | N3 | 🛡️ INV-08 | D1 ✅ (Log #32), T3.1 |
@@ -391,7 +313,7 @@ F2 + F7 ─▶ F8 Dataset e métricas ─▶ F9 Deploy e documentação
 | S4 | N2 | **T1.6, T1.7** | — | S3 |
 | S5 | N1 | **T1.4, T1.8, T1.9, T7.1, T7.2** | 🛡️ INV-04 (T1.4), INV-05 (T7.1) | S3, S4 |
 | S6 | N2 | **T7.3, T7.4, T7.5** (frontend em modo mock) | 🛡️ INV-01, INV-04, INV-05, INV-12 | S4 |
-| S7 | N2 | T2.3, T2.7, T2.11 | 🛡️ INV-03, INV-05, INV-08 | — |
+| S7 | N2 | **T2.3, T2.7, T2.11** | 🛡️ INV-03, INV-04, INV-05, INV-08, INV-10, INV-11, INV-12 | — |
 | S8 | N3 | T2.1 | 🛡️ INV-03 | S7 |
 | S9 | N1 | T9.5, T3.5, T2.9 *(T0.3 já ✅)* | 🛡️ INV-09, INV-04 | D1 ✅, D5 ✅; falta D2 (para T9.5) |
 | S10 | N2 | T0.4, T3.1 | 🛡️ INV-07, INV-08, INV-09 | D1 ✅ (desbloqueada) |
@@ -410,30 +332,9 @@ Sempre que uma task tocar um invariante da seção 2, seja porque a matriz 10.2 
 3. **Enfraquecer, abrir exceção ou remover** um invariante **nunca** é decisão do agente. Pare e peça aprovação explícita do autor. Se ele aprovar, registre um novo Log no `auditoria_tcc.md` e altere a seção 2.
 4. **Prova obrigatória:** um teste que falharia se o invariante fosse violado (por exemplo, o teste de propriedade de `raw_value` para INV-01, ou o teste com cliente HTTP mock para INV-05).
 5. **Commit:** inclua a tag no título, por exemplo `feat(storage): corrections append-only [INV-01][INV-11]`.
-6. **Registro:** acrescente uma linha na tabela 10.5.
+6. **Registro:** acrescente uma linha na tabela 2 de `docs/auditoria/status_execucao.md`.
 
-### 10.5 Registro de toques em invariantes
-
-| Data | Hora | Task | Invariante | O que mudou | Evidência (teste / commit) |
-|------|------|------|-----------|-------------|-----------------------------|
-| 25/11/2026 | 17:36 | T0.1 / T0.2 | 🛡️ INV-11 | Chaves rotacionadas e só no `.env`; `teste_api.py` lê do ambiente; `.gitignore` corrigido | `git check-ignore` + busca de chaves vazia; commit `bd59b01` |
-| 26/11/2026 | 00:20 | T0.6 / T0.7 | 🛡️ INV-05 | Frontend sem fontes/CDNs externos; README das imagens com regra LGPD; JPEG fora do git | Revisão revisor-critico (S1, APROVADO COM RESSALVAS); grep de URLs externas no frontend; commits `6e39752`, `18d1d95` |
-| 26/11/2026 | 13:03 | T1.2 | 🛡️ INV-11 | `config.py` único leitor do ambiente; segredos em `SecretStr`; falha rápida sem chave com mock desligado | `test_config.py`, `test_health.py` (33 passed); revisão S2 APROVADO; commit `10fdcbe` |
-| 26/11/2026 | 13:03 | T6.2 | 🛡️ INV-01 | `export_value` pura (`human ?? parsed ?? ""`), não lê nem muta `raw_value` | `test_csv_value_precedence.py` (teste de propriedade com prova de mutação pelo revisor); commit `5b4cbf6` |
-| 26/11/2026 | 13:41 | T1.3 | 🛡️ INV-02, INV-04, INV-09 | `profile.schema.json` com `auto_correct: const false`; `profile_loader.py` genérico e SHA-256 determinístico | `test_profile_loader.py` (31 passed, inclui rejeição de `True`, `0` e ausente); revisão S3 APROVADO; commit `ab9e4a1` |
-| 26/11/2026 | 13:41 | T1.5 | 🛡️ INV-01, INV-04, INV-11 | `storage.py` com `corrections.jsonl` append-only, `apply_cell_correction` sem mutar `raw_value`/`parsed_value` e `data_dir` via `Settings` | `test_storage.py` (18 passed, propriedade INV-01 e prefixo byte a byte); revisão S3 APROVADO; commit `3507e46` |
-| 26/11/2026 | 14:04 | T1.7 | 🛡️ INV-04, INV-09, INV-10, INV-11 | `orchestrator.py` *stub* assíncrono schema-driven com `compute_needs_review`, `Alert.source` válido e `Provenance` completo | `test_orchestrator.py` (13 passed); revisão S4 APROVADO COM RESSALVAS; commit `6ed0868` |
-| 26/11/2026 | 14:04 | T1.6 | 🛡️ INV-01, INV-04, INV-11 | Routers `health`, `profiles` e `documents` com `ErrorResponse`, `PATCH` preservando `raw_value` e `export` usando `export_value` | `test_api.py` (15 passed, 110 total); revisão S4 APROVADO COM RESSALVAS; commit `d58fbf7` |
-| 27/11/2026 | 13:00 | T1.4 | 🛡️ INV-04 | Ajustes do Perfil #01 (`square_plus_stroke: 5` em `stroke_values` de `OVOS_INT` e `OVOS_QUEB`, `vision`, `regex`, `range`, `required`, `jev`) validados sem literais de domínio no motor | `test_profile_loader.py` (32 passed); revisão S5 APROVADO COM RESSALVAS; commit `6fa0fb3` |
-| 27/11/2026 | 13:00 | T1.8 | 🛡️ INV-08, INV-11 | `create_app()` com `CORSMiddleware` via `Settings`, validação de MIME/Pillow e leitura limitada a `max_bytes + 1` (evitando estouro de RAM) | `test_api.py` (24 passed, 123 total); revisão S5 APROVADO COM RESSALVAS; commit `c22ed70` |
-| 27/11/2026 | 13:00 | T7.1 | 🛡️ INV-05 | Fontes Fira Sans e Fira Code empacotadas em *self-host* (`@fontsource/*`), `tokens.css` e rotas React sem URLs/CDNs externos | `routing_and_lgpd.test.jsx` (5 passed) + `vite build`; revisão S5 APROVADO COM RESSALVAS; commit `61b17a3` |
-| 27/11/2026 | 13:00 | T7.2 | 🛡️ INV-12 | `ProfileSelector.jsx` e `ImageUpload.jsx` preenchidos no local sem mover nem renomear arquivos congelados | `process_upload.test.jsx` (5 passed) + `git diff --name-status`; revisão S5 APROVADO COM RESSALVAS; commit `a5a6e46` |
-| 27/11/2026 | 15:21 | T0.3 / D5 | 🛡️ INV-09, INV-12 | Registrado fechamento de D5 (ambiente local e `.venv` exclusivamente em Python 3.12.3, em paridade com `python:3.12.3-slim`) e D1 (`rapidocr-onnxruntime`: `det`, `cls` e `rec` em ONNX sem `paddlepaddle`) no Log #32, preservando a árvore congelada | `/usr/bin/python3 --version` e `.venv/bin/python --version` → `Python 3.12.3`; `git diff --name-status`; ver commit docs |
-| 27/11/2026 | 16:18 | T7.3 | 🛡️ INV-05 | `useJobPolling.js` e `ProcessingStatus.jsx` consumindo apenas `/api/documents/{jobId}` e ícones locais (`lucide-react`), sem URLs externas | `routing_and_lgpd.test.jsx` + `review_s6.test.jsx` (17 passed); revisão S6 APROVADO COM RESSALVAS; commit `5d692aa` |
-| 27/11/2026 | 16:18 | T7.4 | 🛡️ INV-01, INV-04, INV-05, INV-12 | `AuditTable.jsx` preenchida no local (árvore congelada), colunas derivadas dinamicamente dos blocos sem literais de domínio e precedência de valor sem mutar `raw_value` | `review_s6.test.jsx` (`structuredClone` deep-equality + perfil sintético `AMOSTRA_ID`/`PESO_LIQ`) + `git diff --name-status`; commit `e6abfc0` |
-| 27/11/2026 | 16:18 | T7.5 | 🛡️ INV-01, INV-04, INV-05 | `ImageViewer.jsx` e `ReviewPage.jsx` integrados em modo mock usando apenas rotas relativas `/api/...`, sem mutar células nem fixar colunas de domínio | `review_s6.test.jsx` + `vite build`; revisão S6 APROVADO COM RESSALVAS; commit `8996426` |
-
-### 10.6 Orquestração: quem executa cada nível
+### 10.5 Orquestração: quem executa cada nível
 
 O agente principal é o **orquestrador**: escolhe a sessão da tabela 10.3, delega, revisa e faz o commit. Os subagentes ficam em `.agents/agents/{agent_name}/agent.md ` e **nunca** fazem commit.
 
@@ -444,7 +345,7 @@ O agente principal é o **orquestrador**: escolhe a sessão da tabela 10.3, dele
 | N3 | `revisor-critico` (modo **IMPLEMENTAR**) | o mesmo do orquestrador | 1 task |
 | Gate | `revisor-critico` (modo **REVISAR**, somente leitura) | o mesmo do orquestrador | qualquer entrega com 🛡️ |
 
-**Fluxo:** orquestrador → executor (relatório no formato do agente) → se o lote tocou 🛡️, `revisor-critico` em modo REVISAR → com veredito APROVADO, o orquestrador commita com as tags `[INV-xx]` e atualiza as seções 7, 10.2 e 10.5. Se o veredito for REPROVADO, a task volta para o mesmo executor junto com o relatório do revisor.
+**Fluxo:** orquestrador → executor (relatório no formato do agente) → se o lote tocou 🛡️, `revisor-critico` em modo REVISAR → com veredito APROVADO, o orquestrador commita com as tags `[INV-xx]` e atualiza `docs/auditoria/status_execucao.md`, a matriz `10.2` e `MEMORY.md`. Se o veredito for REPROVADO, a task volta para o mesmo executor junto com o relatório do revisor.
 
 **Superpowers automáticos por papel** (`/home/igoquintino/.gemini/config/plugins/superpowers/skills/`):
 - **Orquestrador:** `using-superpowers`, `subagent-driven-development`, `requesting-code-review`, `verification-before-completion` e `systematic-debugging`.
@@ -463,7 +364,7 @@ O agente principal é o **orquestrador**: escolhe a sessão da tabela 10.3, dele
 | Arquivo(s) | Caminho relativo; seção, se for documento |
 | O que mudou | Uma frase |
 | Motivo | O **porquê**: pedido do autor, task `Tx.y`, achado (`C5`…) ou decisão `D*` |
-| Invariante | `🛡️ INV-xx` ou `—` (se tocou, preencha também a 10.5) |
+| Invariante | `🛡️ INV-xx` ou `—` (se tocou, preencha também `docs/auditoria/status_execucao.md`) |
 | Commit | Hash curto, ou `pendente` |
 
 - **Só acrescentar.** Linhas antigas não são apagadas nem editadas; correção vira linha nova.
