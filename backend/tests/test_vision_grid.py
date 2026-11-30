@@ -813,3 +813,135 @@ def test_real_outra_ficha_detects_three_separate_tables_t2_1() -> None:
     assert len(res.blocks) == 3
     assert [b.block_index for b in res.blocks] == [1, 2, 3]
     assert [b.table_index for b in res.blocks] == [1, 2, 3]
+
+
+# ---- 6. T2.9 — Limiares de visão lidos de profile.layout.vision (INV-04) ----
+
+
+def test_all_vision_thresholds_from_profile_t2_9() -> None:
+    """INV-04: todos os limiares de VisionGridProcessor vêm de profile.layout.vision."""
+    custom = _make_custom_domain_profile(min_cell_px=10, empty_ink_threshold=0.02)
+    custom["layout"]["vision"] = {
+        "empty_ink_threshold": 0.02,
+        "min_cell_px": 10,
+        "multi_table_min_area_ratio": 0.08,
+        "margin_rotation_candidates": [270, 90],
+        "cell_padding_px": 7,
+        "max_long_edge_px": 400,
+        "row_projection_ratio_threshold": 0.15,
+        "col_projection_ratio_threshold": 0.15,
+        "ink_inner_margin_ratio": 0.25,
+        "ink_min_std_dev": 5.0,
+    }
+    proc = VisionGridProcessor(custom)
+    assert proc.empty_ink_threshold == pytest.approx(0.02)
+    assert proc.min_cell_px == 10
+    assert proc.multi_table_min_area_ratio == pytest.approx(0.08)
+    assert proc.margin_rotation_candidates == [270, 90]
+    assert proc.cell_padding_px == 7
+    assert proc.max_long_edge_px == 400
+    assert proc.row_projection_ratio_threshold == pytest.approx(0.15)
+    assert proc.col_projection_ratio_threshold == pytest.approx(0.15)
+    assert proc.ink_inner_margin_ratio == pytest.approx(0.25)
+    assert proc.ink_min_std_dev == pytest.approx(5.0)
+
+    # 1. cell_padding_px vindo do perfil afeta compute_inward_crop_bbox
+    assert proc.compute_inward_crop_bbox((100, 100, 160, 160)) == (107, 107, 153, 153)
+
+    # 2. max_long_edge_px vindo do perfil reduz imagem 800x600 para 400x300
+    big_bytes = _encode_image(np.full((600, 800, 3), 255, dtype=np.uint8), ".png")
+    norm_img, _, scale = proc.normalize_image(big_bytes)
+    assert norm_img.shape[:2] == (300, 400)
+    assert scale == pytest.approx(0.5)
+
+    # 3. row_projection_ratio_threshold / col_projection_ratio_threshold afetam _project_table_lines
+    h_crop = np.zeros((100, 100), dtype=np.uint8)
+    h_crop[10, :] = 255  # pico 1.0
+    h_crop[90, :] = 255  # pico 1.0
+    h_crop[50, :20] = 255  # pico fraco (ratio 0.20)
+    v_crop = np.zeros((100, 100), dtype=np.uint8)
+    v_crop[:, 10] = 255
+    v_crop[:, 90] = 255
+    v_crop[:20, 50] = 255  # pico fraco (ratio 0.20)
+
+    strict_prof = _make_custom_domain_profile()
+    strict_prof["layout"]["vision"]["row_projection_ratio_threshold"] = 0.35
+    strict_prof["layout"]["vision"]["col_projection_ratio_threshold"] = 0.30
+    proc_strict = VisionGridProcessor(strict_prof)
+    rel_y_strict, rel_x_strict = proc_strict._project_table_lines(h_crop, v_crop, 5, 5)
+    assert 50 not in rel_y_strict
+    assert 50 not in rel_x_strict
+
+    rel_y_lenient, rel_x_lenient = proc._project_table_lines(h_crop, v_crop, 5, 5)
+    assert 50 in rel_y_lenient
+    assert 50 in rel_x_lenient
+
+    # 4. ink_inner_margin_ratio vindo do perfil controla faixa ignorada nas bordas
+    ring_cell = np.full((100, 100, 3), 255, dtype=np.uint8)
+    ring_cell[12:18, 12:88] = 0  # tinta entre 12% e 18% da borda; centro [25:75] branco
+    prof_margin_10 = _make_custom_domain_profile()
+    prof_margin_10["layout"]["vision"]["ink_inner_margin_ratio"] = 0.10
+    prof_margin_25 = _make_custom_domain_profile()
+    prof_margin_25["layout"]["vision"]["ink_inner_margin_ratio"] = 0.25
+    assert VisionGridProcessor(prof_margin_10).compute_ink_density(ring_cell) > 0.0
+    assert VisionGridProcessor(prof_margin_25).compute_ink_density(ring_cell) == 0.0
+
+    # 5. ink_min_std_dev vindo do perfil controla contraste mínimo antes do Otsu
+    low_contrast_cell = np.full((100, 100, 3), 250, dtype=np.uint8)
+    low_contrast_cell[:, 50:] = 230  # std_dev no miolo == 10.0 (< 12.0, >= 5.0)
+    prof_std_12 = _make_custom_domain_profile()
+    prof_std_12["layout"]["vision"]["ink_min_std_dev"] = 12.0
+    prof_std_5 = _make_custom_domain_profile()
+    prof_std_5["layout"]["vision"]["ink_min_std_dev"] = 5.0
+    assert VisionGridProcessor(prof_std_12).compute_ink_density(low_contrast_cell) == 0.0
+    assert VisionGridProcessor(prof_std_5).compute_ink_density(low_contrast_cell) > 0.0
+
+    # 6. margin_rotation_candidates define rotação primária em extract_peripheral_crops
+    canvas = np.full((240, 300, 3), 255, dtype=np.uint8)
+    cv2.rectangle(canvas, (30, 70), (50, 110), (0, 0, 0), -1)  # marca assimétrica na margem esquerda
+    left_roi = canvas[45:215, 18:60]
+
+    for deg, rot_flag in [
+        (90, cv2.ROTATE_90_CLOCKWISE),
+        (270, cv2.ROTATE_90_COUNTERCLOCKWISE),
+        (180, cv2.ROTATE_180),
+        (0, None),
+    ]:
+        p_rot = _make_custom_domain_profile()
+        p_rot["layout"]["vision"]["margin_rotation_candidates"] = [deg]
+        crops = VisionGridProcessor(p_rot).extract_peripheral_crops(
+            canvas, (60, 50, 260, 220), (60, 200), prev_block_bottom_y=0
+        )
+        margin_crop = next(c for c in crops if c.zone_name == "left_margin_vertical")
+        assert margin_crop.rotated_degrees == deg
+        decoded_margin = cv2.imdecode(
+            np.frombuffer(base64.b64decode(margin_crop.image_b64 or ""), np.uint8),
+            cv2.IMREAD_COLOR,
+        )
+        expected_margin = left_roi if rot_flag is None else cv2.rotate(left_roi, rot_flag)
+        assert decoded_margin is not None
+        assert np.array_equal(decoded_margin, expected_margin)
+
+    # 7. Valores fora de faixa em profile.layout.vision levantam ValueError
+    invalid_cases = [
+        ("empty_ink_threshold", -0.01),
+        ("empty_ink_threshold", 1.01),
+        ("min_cell_px", 1),
+        ("cell_padding_px", -1),
+        ("max_long_edge_px", 0),
+        ("row_projection_ratio_threshold", 0.0),
+        ("row_projection_ratio_threshold", 1.1),
+        ("col_projection_ratio_threshold", 0.0),
+        ("col_projection_ratio_threshold", 1.1),
+        ("ink_inner_margin_ratio", -0.05),
+        ("ink_inner_margin_ratio", 0.5),
+        ("ink_min_std_dev", -0.1),
+        ("margin_rotation_candidates", []),
+        ("margin_rotation_candidates", [45]),
+    ]
+    for key, bad_val in invalid_cases:
+        bad_prof = _make_custom_domain_profile()
+        bad_prof["layout"]["vision"][key] = bad_val
+        with pytest.raises(ValueError):
+            VisionGridProcessor(bad_prof)
+

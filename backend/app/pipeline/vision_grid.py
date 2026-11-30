@@ -18,6 +18,34 @@ from app.schemas import (
 )
 
 
+_VALID_ROTATIONS = {0, 90, 180, 270}
+_CV2_ROTATE_FLAGS = {
+    90: cv2.ROTATE_90_CLOCKWISE,
+    180: cv2.ROTATE_180,
+    270: cv2.ROTATE_90_COUNTERCLOCKWISE,
+}
+
+
+def _coerce_bounded_number(
+    raw_value: object,
+    *,
+    name: str,
+    as_int: bool,
+    min_val: float,
+    max_val: Optional[float] = None,
+    min_inclusive: bool = True,
+    max_inclusive: bool = True,
+) -> int | float:
+    if isinstance(raw_value, bool):
+        raise ValueError(f"{name} deve ser numérico, não booleano.")
+    val: int | float = int(raw_value) if as_int else float(raw_value)  # type: ignore[arg-type]
+    low_ok = val >= min_val if min_inclusive else val > min_val
+    high_ok = True if max_val is None else (val <= max_val if max_inclusive else val < max_val)
+    if not (low_ok and high_ok):
+        raise ValueError(f"{name} fora da faixa permitida ({val!r}) (INV-04).")
+    return val
+
+
 class VisionGridProcessor:
     def __init__(
         self,
@@ -27,6 +55,11 @@ class VisionGridProcessor:
         min_cell_px: int = 12,
         max_long_edge_px: int = 2500,
         multi_table_min_area_ratio: float = 0.05,
+        row_projection_ratio_threshold: float = 0.35,
+        col_projection_ratio_threshold: float = 0.30,
+        ink_inner_margin_ratio: float = 0.12,
+        ink_min_std_dev: float = 12.0,
+        margin_rotation_candidates: Optional[List[int] | Tuple[int, ...]] = None,
     ):
         if cell_padding_px < 0:
             raise ValueError(
@@ -39,21 +72,109 @@ class VisionGridProcessor:
         self.layout_cfg = profile.get("layout", {})
         vision_cfg = self.layout_cfg.get("vision") or {}
 
-        self.min_cell_px: int = int(vision_cfg.get("min_cell_px", min_cell_px))
-        if self.min_cell_px < 2:
-            raise ValueError("min_cell_px deve ser >= 2.")
+        self.min_cell_px: int = int(
+            _coerce_bounded_number(
+                vision_cfg.get("min_cell_px", min_cell_px),
+                name="min_cell_px",
+                as_int=True,
+                min_val=2,
+            )
+        )
         self.empty_ink_threshold: float = float(
-            vision_cfg.get("empty_ink_threshold", empty_ink_threshold)
+            _coerce_bounded_number(
+                vision_cfg.get("empty_ink_threshold", empty_ink_threshold),
+                name="empty_ink_threshold",
+                as_int=False,
+                min_val=0.0,
+                max_val=1.0,
+            )
         )
         self.multi_table_min_area_ratio: float = float(
-            vision_cfg.get("multi_table_min_area_ratio", multi_table_min_area_ratio)
-        )
-        if not (0.0 < self.multi_table_min_area_ratio <= 1.0):
-            raise ValueError(
-                "multi_table_min_area_ratio deve estar no intervalo (0.0, 1.0] (INV-04)."
+            _coerce_bounded_number(
+                vision_cfg.get("multi_table_min_area_ratio", multi_table_min_area_ratio),
+                name="multi_table_min_area_ratio",
+                as_int=False,
+                min_val=0.0,
+                max_val=1.0,
+                min_inclusive=False,
             )
-        self.cell_padding_px: int = int(cell_padding_px)
-        self.max_long_edge_px: int = int(max_long_edge_px)
+        )
+        self.cell_padding_px: int = int(
+            _coerce_bounded_number(
+                vision_cfg.get("cell_padding_px", cell_padding_px),
+                name="cell_padding_px",
+                as_int=True,
+                min_val=0,
+            )
+        )
+        self.max_long_edge_px: int = int(
+            _coerce_bounded_number(
+                vision_cfg.get("max_long_edge_px", max_long_edge_px),
+                name="max_long_edge_px",
+                as_int=True,
+                min_val=0,
+                min_inclusive=False,
+            )
+        )
+        self.row_projection_ratio_threshold: float = float(
+            _coerce_bounded_number(
+                vision_cfg.get("row_projection_ratio_threshold", row_projection_ratio_threshold),
+                name="row_projection_ratio_threshold",
+                as_int=False,
+                min_val=0.0,
+                max_val=1.0,
+                min_inclusive=False,
+            )
+        )
+        self.col_projection_ratio_threshold: float = float(
+            _coerce_bounded_number(
+                vision_cfg.get("col_projection_ratio_threshold", col_projection_ratio_threshold),
+                name="col_projection_ratio_threshold",
+                as_int=False,
+                min_val=0.0,
+                max_val=1.0,
+                min_inclusive=False,
+            )
+        )
+        self.ink_inner_margin_ratio: float = float(
+            _coerce_bounded_number(
+                vision_cfg.get("ink_inner_margin_ratio", ink_inner_margin_ratio),
+                name="ink_inner_margin_ratio",
+                as_int=False,
+                min_val=0.0,
+                max_val=0.5,
+                max_inclusive=False,
+            )
+        )
+        self.ink_min_std_dev: float = float(
+            _coerce_bounded_number(
+                vision_cfg.get("ink_min_std_dev", ink_min_std_dev),
+                name="ink_min_std_dev",
+                as_int=False,
+                min_val=0.0,
+            )
+        )
+
+        default_candidates = (
+            [90, 270] if margin_rotation_candidates is None else list(margin_rotation_candidates)
+        )
+        raw_candidates = (
+            vision_cfg["margin_rotation_candidates"]
+            if "margin_rotation_candidates" in vision_cfg
+            else default_candidates
+        )
+        if not isinstance(raw_candidates, (list, tuple)) or not raw_candidates:
+            raise ValueError(
+                "margin_rotation_candidates deve ser uma lista não vazia de ângulos em {0, 90, 180, 270}."
+            )
+        parsed_candidates: list[int] = []
+        for deg in raw_candidates:
+            if isinstance(deg, bool) or int(deg) not in _VALID_ROTATIONS:
+                raise ValueError(
+                    f"Ângulo inválido em margin_rotation_candidates: {deg!r}; use 0, 90, 180 ou 270."
+                )
+            parsed_candidates.append(int(deg))
+        self.margin_rotation_candidates: list[int] = parsed_candidates
 
     @staticmethod
     def encode_image_b64(img: np.ndarray) -> str:
@@ -74,7 +195,7 @@ class VisionGridProcessor:
     def normalize_image(
         self, image_bytes: bytes, force_rotate_deg: int = 0
     ) -> tuple[np.ndarray, Literal[0, 90, 180, 270], float]:
-        if force_rotate_deg not in {0, 90, 180, 270}:
+        if force_rotate_deg not in _VALID_ROTATIONS:
             raise ValueError(
                 f"force_rotate_deg inválido ({force_rotate_deg}); use 0, 90, 180 ou 270."
             )
@@ -86,16 +207,9 @@ class VisionGridProcessor:
             raise ValueError("Não foi possível decodificar a imagem enviada.")
 
         rotation_applied: Literal[0, 90, 180, 270] = force_rotate_deg  # type: ignore[assignment]
-        if force_rotate_deg == 90:
-            rotated = cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE)
-            del img
-            img = rotated
-        elif force_rotate_deg == 180:
-            rotated = cv2.rotate(img, cv2.ROTATE_180)
-            del img
-            img = rotated
-        elif force_rotate_deg == 270:
-            rotated = cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        rot_flag = _CV2_ROTATE_FLAGS.get(force_rotate_deg)
+        if rot_flag is not None:
+            rotated = cv2.rotate(img, rot_flag)
             del img
             img = rotated
 
@@ -224,8 +338,12 @@ class VisionGridProcessor:
         """
         h_proj = np.sum(h_crop > 0, axis=1)
         v_proj = np.sum(v_crop > 0, axis=0)
-        rel_y = self._cluster_line_positions(h_proj, min_gap=min_gap_y, ratio_thresh=0.35)
-        rel_x = self._cluster_line_positions(v_proj, min_gap=min_gap_x, ratio_thresh=0.30)
+        rel_y = self._cluster_line_positions(
+            h_proj, min_gap=min_gap_y, ratio_thresh=self.row_projection_ratio_threshold
+        )
+        rel_x = self._cluster_line_positions(
+            v_proj, min_gap=min_gap_x, ratio_thresh=self.col_projection_ratio_threshold
+        )
 
         y_int = self._build_valid_intervals(rel_y, self.min_cell_px)
         x_int = self._build_valid_intervals(rel_x, self.min_cell_px)
@@ -238,10 +356,14 @@ class VisionGridProcessor:
             h_rot = cv2.warpAffine(h_crop, rot_mat, (cw, ch), flags=cv2.INTER_NEAREST)
             v_rot = cv2.warpAffine(v_crop, rot_mat, (cw, ch), flags=cv2.INTER_NEAREST)
             rel_y_rot = self._cluster_line_positions(
-                np.sum(h_rot > 0, axis=1), min_gap=min_gap_y, ratio_thresh=0.35
+                np.sum(h_rot > 0, axis=1),
+                min_gap=min_gap_y,
+                ratio_thresh=self.row_projection_ratio_threshold,
             )
             rel_x_rot = self._cluster_line_positions(
-                np.sum(v_rot > 0, axis=0), min_gap=min_gap_x, ratio_thresh=0.30
+                np.sum(v_rot > 0, axis=0),
+                min_gap=min_gap_x,
+                ratio_thresh=self.col_projection_ratio_threshold,
             )
             if len(self._build_valid_intervals(rel_y_rot, self.min_cell_px)) > len(y_int):
                 rel_y = rel_y_rot
@@ -433,15 +555,15 @@ class VisionGridProcessor:
     def compute_ink_density(self, cell_roi: np.ndarray) -> float:
         """
         Calcula a proporção de tinta manuscrita no miolo da célula,
-        descontando 12% das margens para ignorar as linhas impressas da grade.
+        descontando `ink_inner_margin_ratio` das margens para ignorar as linhas impressas da grade.
         """
         ch, cw = cell_roi.shape[:2]
         min_dim = min(12, self.min_cell_px)
         if ch < min_dim or cw < min_dim:
             return 0.0
 
-        mx = int(cw * 0.12)
-        my = int(ch * 0.12)
+        mx = int(cw * self.ink_inner_margin_ratio)
+        my = int(ch * self.ink_inner_margin_ratio)
         inner = cell_roi[my : ch - my, mx : cw - mx]
         if inner.size == 0:
             return 0.0
@@ -450,7 +572,7 @@ class VisionGridProcessor:
         # Otsu local no miolo limpo
         _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
         # Ignora ruídos leves de fundo (contraste mínimo)
-        if np.std(gray) < 12.0:
+        if np.std(gray) < self.ink_min_std_dev:
             return 0.0
 
         ink_pixels = int(np.count_nonzero(binary))
@@ -538,13 +660,17 @@ class VisionGridProcessor:
             margin_y1 = max(0, by1 - 15)
             margin_y2 = min(h, by2 + 15)
             left_roi = img[margin_y1:margin_y2, margin_x1:tx1]
-            # Rotaciona 90° horário para alinhar escrita vertical de baixo para cima
-            left_roi_horizontal = cv2.rotate(left_roi, cv2.ROTATE_90_CLOCKWISE)
+            # Rotaciona usando o candidato primário de profile.layout.vision (T2.8 testa todos)
+            primary_rot: Literal[0, 90, 180, 270] = self.margin_rotation_candidates[0]  # type: ignore[assignment]
+            rot_flag = _CV2_ROTATE_FLAGS.get(primary_rot)
+            left_roi_horizontal = (
+                cv2.rotate(left_roi, rot_flag) if rot_flag is not None else left_roi.copy()
+            )
             crops.append(
                 PeripheralZoneCrop(
                     zone_name="left_margin_vertical",
                     bbox=(margin_x1, margin_y1, tx1, margin_y2),
-                    rotated_degrees=90,
+                    rotated_degrees=primary_rot,
                     image_b64=self.encode_image_b64(left_roi_horizontal),
                 )
             )
