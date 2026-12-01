@@ -367,6 +367,7 @@ def test_vision_thresholds_schema_validation_and_profile_01_t2_9() -> None:
         "col_projection_ratio_threshold": 0.30,
         "ink_inner_margin_ratio": 0.12,
         "ink_min_std_dev": 12.0,
+        "header_match_threshold": 0.80,
     }
 
     valid = _minimal_generic_profile()
@@ -378,6 +379,7 @@ def test_vision_thresholds_schema_validation_and_profile_01_t2_9() -> None:
             "col_projection_ratio_threshold": 0.25,
             "ink_inner_margin_ratio": 0.15,
             "ink_min_std_dev": 8.0,
+            "header_match_threshold": 0.75,
         }
     )
     validate_profile_data(valid)
@@ -392,6 +394,8 @@ def test_vision_thresholds_schema_validation_and_profile_01_t2_9() -> None:
         ("ink_inner_margin_ratio", -0.01),
         ("ink_inner_margin_ratio", 0.5),
         ("ink_min_std_dev", -1.0),
+        ("header_match_threshold", 0.0),
+        ("header_match_threshold", 1.1),
     ]
     for key, bad_val in invalid_vision_cases:
         bad = _minimal_generic_profile()

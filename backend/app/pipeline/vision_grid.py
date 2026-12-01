@@ -6,6 +6,11 @@ from typing import Callable, Dict, List, Literal, Optional, Tuple
 import cv2
 import numpy as np
 
+from app.pipeline.header_matcher import (
+    DEFAULT_HEADER_MATCH_THRESHOLD,
+    build_column_map,
+    is_anchor_match,
+)
 from app.schemas import (
     Alert,
     BBox,
@@ -59,6 +64,7 @@ class VisionGridProcessor:
         col_projection_ratio_threshold: float = 0.30,
         ink_inner_margin_ratio: float = 0.12,
         ink_min_std_dev: float = 12.0,
+        header_match_threshold: float = DEFAULT_HEADER_MATCH_THRESHOLD,
         margin_rotation_candidates: Optional[List[int] | Tuple[int, ...]] = None,
     ):
         if cell_padding_px < 0:
@@ -152,6 +158,16 @@ class VisionGridProcessor:
                 name="ink_min_std_dev",
                 as_int=False,
                 min_val=0.0,
+            )
+        )
+        self.header_match_threshold: float = float(
+            _coerce_bounded_number(
+                vision_cfg.get("header_match_threshold", header_match_threshold),
+                name="header_match_threshold",
+                as_int=False,
+                min_val=0.0,
+                max_val=1.0,
+                min_inclusive=False,
             )
         )
 
@@ -767,10 +783,15 @@ class VisionGridProcessor:
 
             col0_text = "" if col0_cell.is_empty else col0_text_reader(col0_cell).strip().upper()
 
-            if anchor_header and anchor_header in col0_text:
+            if anchor_header and is_anchor_match(
+                col0_text, anchor_header, threshold=self.header_match_threshold
+            ):
                 _flush_block()
                 current_header_row = row
-            elif any(f_anchor in col0_text for f_anchor in footer_anchors):
+            elif any(
+                is_anchor_match(col0_text, f_anchor, threshold=self.header_match_threshold)
+                for f_anchor in footer_anchors
+            ):
                 _flush_block()
                 footer_rows.append(row)
             elif current_header_row is not None:
@@ -809,15 +830,103 @@ class VisionGridProcessor:
         title_crop = self._build_title_crop(img, table_bbox) if table_index == 1 else None
         return blocks, title_crop, footer_rows
 
+    def map_columns(
+        self,
+        tables: List[DetectedTable],
+        blocks: List[LogicalBlockCrops],
+        cell_text_reader: Callable[[GridCellCrop], str],
+        alerts_out: Optional[List[Alert]] = None,
+    ) -> Dict[int, str]:
+        """Lê linhas de cabeçalho com o leitor injetado e constrói `column_map` via Jaro-Winkler."""
+        columns = self.profile.get("columns") or []
+        if not columns:
+            return {}
+
+        tables_by_idx = {table.table_index: table for table in tables}
+        read_cache: dict[tuple[int, int, int], str] = {}
+
+        def _read_row_texts(table_index: int, row: GridRowCrops) -> dict[int, str]:
+            texts: dict[int, str] = {}
+            for cell in row.cells:
+                if cell.is_empty:
+                    continue
+                cache_key = (table_index, row.row_idx, cell.col_idx)
+                if cache_key not in read_cache:
+                    read_cache[cache_key] = str(cell_text_reader(cell) or "").strip()
+                if read_cache[cache_key]:
+                    texts[cell.col_idx] = read_cache[cache_key]
+            return texts
+
+        header_rows_texts: list[dict[int, str]] = []
+        seen_row_keys: set[tuple[int, int]] = set()
+        block_header_keys = {(b.table_index, b.header_row_idx) for b in blocks}
+        min_direct_matches = min(2, len(columns))
+
+        if blocks:
+            for block in blocks:
+                table = tables_by_idx.get(block.table_index)
+                if table is None:
+                    continue
+                rows_by_idx = {r.row_idx: r for r in table.rows}
+                header_row = rows_by_idx.get(block.header_row_idx)
+                if header_row is None:
+                    continue
+
+                key = (table.table_index, header_row.row_idx)
+                if key not in seen_row_keys:
+                    seen_row_keys.add(key)
+                    row_texts = _read_row_texts(table.table_index, header_row)
+                    if row_texts:
+                        header_rows_texts.append(row_texts)
+
+                    probe = build_column_map(
+                        [row_texts] if row_texts else [],
+                        columns,
+                        threshold=self.header_match_threshold,
+                    )
+                    prev_idx = header_row.row_idx - 1
+                    prev_key = (table.table_index, prev_idx)
+                    if (
+                        len(probe.column_map) < min_direct_matches
+                        and prev_idx >= 0
+                        and prev_key not in seen_row_keys
+                        and prev_key not in block_header_keys
+                        and prev_idx in rows_by_idx
+                    ):
+                        seen_row_keys.add(prev_key)
+                        prev_texts = _read_row_texts(table.table_index, rows_by_idx[prev_idx])
+                        if prev_texts:
+                            header_rows_texts.append(prev_texts)
+        else:
+            for table in tables:
+                first_non_empty = next(
+                    (r for r in table.rows if any(not c.is_empty for c in r.cells)),
+                    None,
+                )
+                if first_non_empty is not None:
+                    row_texts = _read_row_texts(table.table_index, first_non_empty)
+                    if row_texts:
+                        header_rows_texts.append(row_texts)
+
+        result = build_column_map(
+            header_rows_texts,
+            columns,
+            threshold=self.header_match_threshold,
+        )
+        if alerts_out is not None:
+            alerts_out.extend(result.alerts)
+        return result.column_map
+
     def process(
         self,
         image_bytes: bytes,
         *,
         force_rotate_deg: int = 0,
         col0_text_reader: Optional[Callable[[GridCellCrop], str]] = None,
+        cell_text_reader: Optional[Callable[[GridCellCrop], str]] = None,
         encode_crops_b64: bool = True,
     ) -> VisionResult:
-        """Executa normalização, detecção de múltiplas tabelas, recorte seguro e segmentação em `VisionResult`."""
+        """Executa normalização, detecção de múltiplas tabelas, recorte seguro, segmentação e `column_map`."""
         img, rotation_applied, scale_factor = self.normalize_image(
             image_bytes, force_rotate_deg=force_rotate_deg
         )
@@ -830,15 +939,25 @@ class VisionGridProcessor:
         alerts: list[Alert] = []
         blocks: list[LogicalBlockCrops] = []
         footer_rows: list[GridRowCrops] = []
+        column_map: dict[int, str] = {}
 
-        if col0_text_reader is not None:
+        active_reader = cell_text_reader or col0_text_reader
+        if active_reader is not None:
+            cell_cache: dict[tuple[int, int, BBox], str] = {}
+
+            def _cached_reader(cell: GridCellCrop) -> str:
+                key = (cell.row_idx, cell.col_idx, cell.bbox)
+                if key not in cell_cache:
+                    cell_cache[key] = str(active_reader(cell) or "")
+                return cell_cache[key]
+
             prev_table_bottom_y = 0
             for table in tables:
                 table_blocks, _, table_footers = self.segment_logical_blocks(
                     img,
                     table.rows,
                     table.bbox,
-                    col0_text_reader,
+                    _cached_reader,
                     alerts_out=alerts,
                     table_index=table.table_index,
                     starting_block_index=len(blocks) + 1,
@@ -856,6 +975,13 @@ class VisionGridProcessor:
                 footer_rows.extend(table_footers)
                 prev_table_bottom_y = max(prev_table_bottom_y, table.bbox[3])
 
+            column_map = self.map_columns(
+                tables,
+                blocks,
+                _cached_reader,
+                alerts_out=alerts,
+            )
+
         return VisionResult(
             image_width=w,
             image_height=h,
@@ -866,7 +992,7 @@ class VisionGridProcessor:
             blocks=blocks,
             title_crop=title_crop,
             footer_rows=footer_rows,
-            column_map={},
+            column_map=column_map,
             alerts=alerts,
         )
 

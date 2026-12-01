@@ -832,6 +832,7 @@ def test_all_vision_thresholds_from_profile_t2_9() -> None:
         "col_projection_ratio_threshold": 0.15,
         "ink_inner_margin_ratio": 0.25,
         "ink_min_std_dev": 5.0,
+        "header_match_threshold": 0.75,
     }
     proc = VisionGridProcessor(custom)
     assert proc.empty_ink_threshold == pytest.approx(0.02)
@@ -844,6 +845,7 @@ def test_all_vision_thresholds_from_profile_t2_9() -> None:
     assert proc.col_projection_ratio_threshold == pytest.approx(0.15)
     assert proc.ink_inner_margin_ratio == pytest.approx(0.25)
     assert proc.ink_min_std_dev == pytest.approx(5.0)
+    assert proc.header_match_threshold == pytest.approx(0.75)
 
     # 1. cell_padding_px vindo do perfil afeta compute_inward_crop_bbox
     assert proc.compute_inward_crop_bbox((100, 100, 160, 160)) == (107, 107, 153, 153)
@@ -936,6 +938,8 @@ def test_all_vision_thresholds_from_profile_t2_9() -> None:
         ("ink_inner_margin_ratio", -0.05),
         ("ink_inner_margin_ratio", 0.5),
         ("ink_min_std_dev", -0.1),
+        ("header_match_threshold", 0.0),
+        ("header_match_threshold", 1.05),
         ("margin_rotation_candidates", []),
         ("margin_rotation_candidates", [45]),
     ]
@@ -944,4 +948,166 @@ def test_all_vision_thresholds_from_profile_t2_9() -> None:
         bad_prof["layout"]["vision"][key] = bad_val
         with pytest.raises(ValueError):
             VisionGridProcessor(bad_prof)
+
+
+# ---- 7. T2.6 — column_map via Jaro-Winkler no cabeçalho (Achado A4) ----
+
+
+def test_process_builds_column_map_from_injected_reader_without_calling_ocr_t2_6() -> None:
+    """INV-03 / INV-04 / INV-10: process() monta column_map com leitor injetado e alerta extras."""
+    profile = {
+        "profile_id": "lab_ensaios_v1",
+        "layout": {
+            "block_anchor_header": "AMOSTRA",
+            "footer_anchors": ["NOTAS"],
+            "vision": {
+                "empty_ink_threshold": 0.01,
+                "min_cell_px": 12,
+                "header_match_threshold": 0.80,
+            },
+        },
+        "columns": [
+            {"canonical_name": "AMOSTRA_ID", "aliases": ["Amostra"], "required": True},
+            {"canonical_name": "PESO_LIQ", "aliases": ["Peso Liq", "Peso Líquido"], "required": True},
+            {"canonical_name": "PH", "aliases": ["pH", "Acidez pH"], "required": False},
+        ],
+    }
+
+    img = np.full((340, 560, 3), 255, dtype=np.uint8)
+    y_lines = [60, 120, 180, 240, 300]
+    x_lines = [60, 180, 300, 420, 520]  # 4 colunas (1 extra fora do perfil)
+    for y in y_lines:
+        cv2.line(img, (x_lines[0], y), (x_lines[-1], y), (0, 0, 0), 2)
+    for x in x_lines:
+        cv2.line(img, (x, y_lines[0]), (x, y_lines[-1]), (0, 0, 0), 2)
+
+    # Coloca tinta nas células da linha 0 (cabeçalho) e linha 1 (dados)
+    for r in (0, 1):
+        for c in range(4):
+            cv2.rectangle(
+                img,
+                (x_lines[c] + 20, y_lines[r] + 20),
+                (x_lines[c] + 55, y_lines[r] + 40),
+                (0, 0, 0),
+                -1,
+            )
+
+    header_lookup = {
+        (0, 0): "Amostra",
+        (0, 1): "Coluna Desconhecida",
+        (0, 2): "Acidez pH",
+        (0, 3): "Peso Liquido",
+    }
+
+    def fake_reader(cell: GridCellCrop) -> str:
+        return header_lookup.get((cell.row_idx, cell.col_idx), "123")
+
+    proc = VisionGridProcessor(profile)
+    res = proc.process(_encode_image(img, ".png"), cell_text_reader=fake_reader, encode_crops_b64=False)
+
+    assert res.column_map == {0: "AMOSTRA_ID", 2: "PH", 3: "PESO_LIQ"}
+    unmapped = [a for a in res.alerts if a.rule_id == "unmapped_header_column"]
+    assert len(unmapped) == 1
+    assert unmapped[0].source == "vision"
+    assert "Coluna Desconhecida" in unmapped[0].message
+
+
+def test_segment_logical_blocks_fuzzy_anchor_rescues_ocr_typo_t2_6() -> None:
+    """Âncora de bloco tolera typo leve do OCR via Jaro-Winkler ('Gainla' -> 'GAIOLA')."""
+    profile_path = BACKEND_DIR / "profiles" / "zootecnia_controle_semanal.json"
+    profile = json.loads(profile_path.read_text(encoding="utf-8"))
+    proc = VisionGridProcessor(profile)
+
+    img = np.full((240, 360, 3), 255, dtype=np.uint8)
+    rows = [
+        GridRowCrops(
+            row_idx=0,
+            y_range=(40, 80),
+            cells=[
+                GridCellCrop(row_idx=0, col_idx=0, bbox=(40, 40, 140, 80), ink_ratio=0.1, is_empty=False),
+                GridCellCrop(row_idx=0, col_idx=1, bbox=(140, 40, 260, 80), ink_ratio=0.1, is_empty=False),
+            ],
+        ),
+        GridRowCrops(
+            row_idx=1,
+            y_range=(80, 120),
+            cells=[
+                GridCellCrop(row_idx=1, col_idx=0, bbox=(40, 80, 140, 120), ink_ratio=0.1, is_empty=False),
+                GridCellCrop(row_idx=1, col_idx=1, bbox=(140, 80, 260, 120), ink_ratio=0.1, is_empty=False),
+            ],
+        ),
+    ]
+    texts = {(0, 0): "Gainla", (1, 0): "1"}
+    blocks, _, _ = proc.segment_logical_blocks(
+        img, rows, (40, 40, 260, 120), lambda c: texts.get((c.row_idx, c.col_idx), "")
+    )
+    assert len(blocks) == 1
+    assert blocks[0].header_row_idx == 0
+
+
+def test_real_images_column_map_with_ocr_onnx_t2_6() -> None:
+    """Critério T2.6: mapeia colunas reais com OCR ONNX nas 3 imagens da ficha semanal."""
+    from app.pipeline.ocr_onnx import get_ocr_engine, reset_ocr_engine
+
+    profile_path = BACKEND_DIR / "profiles" / "zootecnia_controle_semanal.json"
+    profile = json.loads(profile_path.read_text(encoding="utf-8"))
+    proc = VisionGridProcessor(profile)
+
+    models_dir = BACKEND_DIR / "models"
+    if not (models_dir / "manifest.json").is_file():
+        pytest.skip("Pesos ONNX locais não disponíveis")
+
+    ocr = get_ocr_engine(models_dir)
+
+    def ocr_cell_reader(cell: GridCellCrop) -> str:
+        if not cell.image_b64:
+            return ""
+        arr = np.frombuffer(base64.b64decode(cell.image_b64), dtype=np.uint8)
+        crop = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        text, _ = ocr.read(crop)
+        return text
+
+    try:
+        # 1) Ficha_de_controle_semanal_2.jpeg -> 5 colunas completas do Perfil #01
+        img1 = BACKEND_DIR / "docs" / "image" / "Ficha_de_controle_semanal_2.jpeg"
+        if img1.is_file():
+            res1 = proc.process(img1.read_bytes(), cell_text_reader=ocr_cell_reader)
+            assert res1.column_map == {
+                0: "GAIOLA",
+                1: "N_AVES",
+                2: "OVOS_INT",
+                3: "OVOS_QUEB",
+                4: "AVES_MORTAS",
+            }
+            assert not any(a.rule_id == "missing_required_column" for a in res1.alerts)
+
+        # 2) Ficha_de _controle_semanal.jpeg -> 4 colunas legíveis mapeadas sem falso positivo
+        img2 = BACKEND_DIR / "docs" / "image" / "Ficha_de _controle_semanal.jpeg"
+        if img2.is_file():
+            res2 = proc.process(img2.read_bytes(), cell_text_reader=ocr_cell_reader)
+            assert res2.column_map[0] == "GAIOLA"
+            assert res2.column_map[1] == "N_AVES"
+            assert res2.column_map[2] == "OVOS_INT"
+            assert res2.column_map[4] == "OVOS_QUEB"
+            assert not any(a.rule_id == "missing_required_column" for a in res2.alerts)
+
+        # 3) Outra_ficha_de_controle_semanal.jpeg -> 3 blocos + 4 colunas do perfil + 2 extras alertadas
+        img3 = BACKEND_DIR / "docs" / "image" / "Outra_ficha_de_controle_semanal.jpeg"
+        if img3.is_file():
+            res3 = proc.process(img3.read_bytes(), cell_text_reader=ocr_cell_reader)
+            assert len(res3.tables) == 3
+            assert len(res3.blocks) == 3
+            assert res3.column_map == {
+                0: "GAIOLA",
+                1: "N_AVES",
+                2: "OVOS_INT",
+                3: "OVOS_QUEB",
+            }
+            unmapped3 = [a for a in res3.alerts if a.rule_id == "unmapped_header_column"]
+            assert len(unmapped3) == 2
+            assert all(a.source == "vision" for a in unmapped3)
+            assert not any(a.rule_id == "missing_required_column" for a in res3.alerts)
+    finally:
+        reset_ocr_engine()
+
 

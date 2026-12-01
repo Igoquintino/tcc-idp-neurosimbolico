@@ -155,6 +155,11 @@
             "ink_min_std_dev": {
               "type": "number",
               "minimum": 0.0
+            },
+            "header_match_threshold": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 1.0
             }
           }
         }

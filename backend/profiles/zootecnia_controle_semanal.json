@@ -44,7 +44,8 @@
       "row_projection_ratio_threshold": 0.35,
       "col_projection_ratio_threshold": 0.30,
       "ink_inner_margin_ratio": 0.12,
-      "ink_min_std_dev": 12.0
+      "ink_min_std_dev": 12.0,
+      "header_match_threshold": 0.80
     }
   },
   "columns": [
