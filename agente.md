@@ -144,7 +144,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | ID | Decisão | Status | Resolução / Recomendação da auditoria |
 |----|---------|--------|---------------------------------------|
 | D1 | Runtime de OCR local | ✅ Fechada (Log #32) | Adotado **`rapidocr-onnxruntime`** (`det`, `cls` e `rec` em ONNX, sem dependência do `paddlepaddle`) |
-| D2 | PP-StructureV3 (depende do PaddlePaddle, que o Log #14 proíbe) | ⏳ Pendente | Remover; OpenCV puro + classificador de orientação ONNX |
+| D2 | PP-StructureV3 (depende do PaddlePaddle, que o Log #14 proíbe) | ✅ Fechada (Log #34) | Removido `PP-StructureV3`; adotado **OpenCV puro + classificador de orientação ONNX** (`PP-LCNet_x1_0_doc_ori.onnx` via `onnxruntime` + fallback 0/90/180/270 schema-driven) |
 | D3 | Persistência | ⏳ Pendente | Arquivos JSON/JSONL em `backend/data/` (sem banco no MVP 1) |
 | D4 | Síncrono × assíncrono | ⏳ Pendente | `BackgroundTasks` + polling |
 | D5 | Versão do Python | ✅ Fechada (Log #32) | Ambiente local (`/usr/bin/python3`) e `.venv` já utilizam exclusivamente **Python 3.12.3**, alinhados à imagem `python:3.12.3-slim` (`T0.3` ✅) |
@@ -231,7 +231,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T2.1 ✅ | Múltiplas tabelas (C5) | N3 | 🛡️ INV-03, INV-04, INV-05, INV-08, INV-10, INV-12 | — |
 | T2.2 ✅ | Alerta `ink_outside_grid` | N2 | 🛡️ INV-03, INV-04, INV-08, INV-10, INV-12 | T2.1 ✅ |
 | T2.3 ✅ | Índice de coluna por `col_idx` (A3) | N2 | 🛡️ INV-03, INV-04, INV-10 | — |
-| T2.4 | Auto-orientação 0/90/180/270 (A2) | N3 | 🛡️ INV-08 | D2, T3.2 ✅ |
+| T2.4 ✅ | Auto-orientação 0/90/180/270 (A2) | N3 | 🛡️ INV-03, INV-04, INV-05, INV-07, INV-08, INV-09, INV-10, INV-11, INV-12 | D2 ✅ (Log #34), T3.2 ✅ |
 | T2.5 ✅ | Deskew / perspectiva sem dilatação | N3 | 🛡️ INV-03, INV-04, INV-08, INV-10, INV-12 | T2.1 ✅ |
 | T2.6 ✅ | `column_map` por Jaro-Winkler no cabeçalho (A4) | N3 | 🛡️ INV-03, INV-04, INV-10, INV-12 | T2.3 ✅, T3.2 ✅ |
 | T2.7 ✅ | Recorte sem invadir células vizinhas (M1) | N2 | 🛡️ INV-05 | — |
@@ -290,7 +290,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T9.2 | Host gratuito + CORS | N2 | 🛡️ INV-11 | T9.1 |
 | T9.3 | CI (ruff + pytest mock + build) | N1 | 🛡️ INV-11 | — |
 | T9.4 ✅ | `README.md` raiz | N1 | — | — |
-| T9.5 | Atualizar `pipeline_tcc.md` (D1 já aplicada; pendente D2, rotas e hashes) | N1 | — | D1 ✅, D2 |
+| T9.5 | Atualizar `pipeline_tcc.md` (D1 e D2 já fechadas; atualizar matriz/rotas/hashes ONNX) | N1 | — | D1 ✅, D2 ✅ |
 
 **Contagem (73 tasks):** N1 = 31 · N2 = 31 · N3 = 11, incluindo as já concluídas.
 
@@ -325,6 +325,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S14 | N3 | **T3.4** | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-07, INV-09, INV-10, INV-11, INV-12 | S13 ✅ (concluída) |
 | S15 | N3 | **T4.1** | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-06, INV-10, INV-12 | S14 ✅ (concluída) |
 | S16 | N2 | **T2.10, T2.8, T2.2** (Fase F2 Visão concluída exceto T2.4/D2) | 🛡️ INV-03, INV-04, INV-05, INV-08, INV-10, INV-12 | S15 ✅ (concluída) |
+| S17 | N3 | **T2.4** (Fechamento de D2 no Log #34 — **Fase F2 Visão 100% concluída: 11/11**) | 🛡️ INV-03, INV-04, INV-05, INV-07, INV-08, INV-09, INV-10, INV-11, INV-12 | D2 ✅, S16 ✅ (concluída) |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
 ### 10.4 Protocolo de sinalização de invariantes 🛡️

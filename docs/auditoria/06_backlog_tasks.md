@@ -10,7 +10,7 @@
 | ID | Pergunta | Status | Decisão / Recomendação | Bloqueia |
 |----|----------|--------|------------------------|----------|
 | **D1** | Runtime de OCR local | ✅ Fechada (Log #32) | **Decidido (27/11/2026):** adoção do **`rapidocr-onnxruntime`** como motor de OCR local (`det`, `cls` e `rec` em ONNX, sem dependência do `paddlepaddle`). *(Opções anteriores: rapidocr-onnxruntime · pesos PP-OCRv6 em ONNX com pré/pós-processamento próprio · PaddleOCR completo.)* | ~~F0/F3~~ (desbloqueadas) |
-| **D2** | PP-StructureV3 | ⏳ Pendente | (a) remover e usar OpenCV puro + classificador de orientação ONNX · (b) manter (exige PaddlePaddle, estoura RAM). **Rec.:** (a), e atualizar a matriz do `pipeline_tcc.md` | F2 |
+| **D2** | PP-StructureV3 | ✅ Fechada (Log #34) | **Decidido (01/12/2026):** removido `PP-StructureV3`; adotado **OpenCV puro + classificador de orientação ONNX** (`PP-LCNet_x1_0_doc_ori.onnx` via `onnxruntime` + fallback 0/90/180/270 schema-driven). Desbloqueia `T2.4` (✅ concluída) e `T9.5`. | ~~F2 / T9.5~~ (desbloqueadas) |
 | **D3** | Persistência | ⏳ Pendente | (a) arquivos JSON/JSONL em volume · (b) SQLite · (c) Postgres. **Rec.:** (a) no MVP 1; (b) se houver histórico/multiusuário | F1 |
 | **D4** | Sync × async | ⏳ Pendente | (a) `BackgroundTasks` + polling · (b) síncrono · (c) fila (Celery/RQ). **Rec.:** (a): sem infraestrutura extra e tolera latência da VLM | F1, F7 |
 | **D5** | Versão do Python | ✅ Fechada (Log #32) | **Decidido (27/11/2026):** ambiente local e `.venv` já utilizam exclusivamente **Python 3.12.3**, alinhados à imagem `python:3.12.3-slim` (`T0.3` ✅; recongelar `requirements.txt` em `T0.4`/`T9.1`). | ~~F0~~ (desbloqueada) |
@@ -177,7 +177,7 @@ F7 (frontend) pode começar logo depois de F1 usando `MOCK_EXTERNAL_APIS=true` e
 ## 3. Primeira sprint sugerida (2 semanas)
 
 1. T0.1 → T0.8 (saneamento completo)
-2. Fechar D1 a D7 com o orientador *(D1 e D5 fechadas no Log #32; D2, D3, D4, D6 e D7 ainda pendentes)*
+2. Fechar D1 a D7 com o orientador *(D1, D2 e D5 fechadas nos Logs #32 e #34; D3, D4, D6 e D7 ainda pendentes)*
 3. T1.1 → T1.9 (API com fixtures, de ponta a ponta)
 4. T7.1 → T7.3 em paralelo (frontend consumindo os mocks)
 5. T2.1 + T2.3 (os dois bugs de visão que causam perda silenciosa de dados)

@@ -15,7 +15,7 @@ tcc-idp-neurosimbolico/
 │   │   ├── main.py                  # API FastAPI (endpoints de upload, perfis e exportação CSV)
 │   │   ├── schemas.py               # Modelos Pydantic (estrutura tipada e scores de confiança)
 │   │   ├── pipeline/
-│   │   │   ├── vision_grid.py       # OpenCV + PP-StructureV3 (alinhamento, sub-tabelas, células vazias e margens)
+│   │   │   ├── vision_grid.py       # OpenCV puro + classificador de orientação ONNX PP-LCNet_x1_0_doc_ori (D2 fechada no Log #34)
 │   │   │   ├── extractors.py        # Roteador: OCR local via rapidocr-onnxruntime (det, cls e rec em ONNX) vs. VLM (contagem de riscos)
 │   │   │   ├── symbolic_filter.py   # Camada clássica: Regex, Jaro-Winkler, TF-IDF e Regras JSON (sem auto-correção)
 │   │   │   ├── jev_decider.py       # Integração Jev 1.14 via OpenRouter Decisions API (typesafe/jev-1.14) (decisão estruturada + probabilidades calibradas)
@@ -492,3 +492,20 @@ Na integração com o modelo `typesafe/jev-1.14` (`POST https://openrouter.ai/ap
 * **Modificado:**
   * **Fluxograma (§2), Etapa 2 (quebra lógica por âncora), Etapa 3 (Rota A — `ppocr_onnx`) e Matriz de Decisão (§5) do `pipeline_tcc.md`:** Atualizados de `PP-OCRv6` para `rapidocr-onnxruntime` (`det`, `cls` e `rec` via `ONNX Runtime`, sem dependência do `paddlepaddle`), e incluído `rapidocr-onnxruntime` na lista de bibliotecas Python em consolidação (`Python 3.12.3`).
 * **Deletado / Descartado:** Menções a `PP-OCRv6` como runtime direto nas seções de OCR local do `pipeline_tcc.md`.
+
+---
+
+### Log #34
+* **Data:** 01/12/2026
+* **Dia da semana:** Terça-feira
+* **Hora:** 16h53
+* **Status:** Fechamento da decisão **D2** (remoção do `PP-StructureV3` em favor de OpenCV puro + classificador de orientação ONNX `PP-LCNet_x1_0_doc_ori`), conclusão de **T2.4** (100% da Fase F2 — Visão concluída) e desbloqueio de `T9.5`; decisões **D3, D4, D6 e D7** permanecem pendentes
+* **Acrescentado:**
+  * **Decisão D2 fechada — Estrutura e Auto-orientação (Achados C4 e A2):** Aprovada pelo autor a remoção definitiva do `PP-StructureV3` (incompatível com a proibição de `paddlepaddle` do Log #14 e com o limite de RAM `< 512 MB`), adotando **OpenCV puro** para detecção de grades/tabelas/deskew/células e o classificador de orientação documental **`PP-LCNet_x1_0_doc_ori.onnx`** via `onnxruntime` (~6,47 MB, 4 classes `0°/90°/180°/270°`, URL imutável de commit `7330ab7039123e46af2dc03154b9969aa412c61d` e SHA-256 `af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92` fixados como role `doc_ori` em `backend/models/manifest.json`), combinado com fallback schema-driven de varredura `0°/90°/180°/270°` via OCR local (`use_cls=False`) orientado pelo título/âncora/aliases do perfil JSON.
+  * **Acréscimos à árvore (preservando INV-12):** Criados `backend/app/pipeline/doc_orientation_onnx.py` (*lazy singleton* thread-safe desacoplado de `vision_grid.py`) e `backend/tests/test_doc_orientation_onnx.py`, implementados no commit `84a3738` (suíte completa: 267 testes passando; pico de RAM `< 512 MB` verificado em subprocesso limpo carregando `DocOrientationClassifier` + `OcrOnnxEngine` + `VisionGridProcessor` simultaneamente).
+  * **Parâmetros schema-driven (`layout.vision`):** Inclusão de `auto_orientation_enabled` (`true`) e `orientation_confidence_threshold` (`0.70`) em `backend/profiles/profile.schema.json` e `backend/profiles/zootecnia_controle_semanal.json`.
+* **Modificado:**
+  * **Comentário da árvore congelada (`vision_grid.py`):** Atualizado neste documento para refletir OpenCV puro + classificador ONNX `PP-LCNet_x1_0_doc_ori`, sem mover ou renomear arquivos congelados (🛡️ INV-12).
+  * **Documentos de governança e backlog (`agente.md`, `docs/auditoria/status_execucao.md`, `docs/auditoria/06_backlog_tasks.md`):** Atualizados com o fechamento de **D2**, conclusão de **T2.4** (Fase F2 11/11) e desbloqueio da task documental `T9.5`.
+* **Decisões ainda pendentes:** **D3** (persistência), **D4** (síncrono vs. assíncrono), **D6** (granularidade das chamadas ao Jev) e **D7** (formato regional do CSV).
+* **Deletado / Descartado:** Uso do `PP-StructureV3` como dependência de visão/orientação no pipeline.
