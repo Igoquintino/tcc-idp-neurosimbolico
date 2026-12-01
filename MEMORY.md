@@ -12,6 +12,7 @@
 - **Sem auto-correção silenciosa:** sempre preservar `raw_value` intacto e emitir alertas (`warning`/`error`) em vez de alterar valores automaticamente.
 - **Imagens reais de teste:** nunca versionar JPEGs de `backend/docs/image/` no Git (permanecem apenas locais por LGPD).
 - **Perguntar antes de grandes mudanças estruturais:** não alterar a árvore congelada sem aprovação explícita.
+- **Execução em linha sem subagentes (troca manual de modelo):** nunca abrir subagentes (`invoke_subagent`) no fluxo padrão; o Agente Chefe sempre escreve o plano detalhado antes e **para** com o aviso `🔄 TROCA DE MODELO` para o autor trocar o modelo manualmente antes da execução (executor aplica o plano + roda apenas o teste rápido da task) e antes da revisão crítica/fechamento (Revisor Crítico roda a suíte completa e audita os 12 Invariantes).
 
 ---
 

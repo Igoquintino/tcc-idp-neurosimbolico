@@ -190,7 +190,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
    ```
 6. **Ao terminar uma task:** atualize `docs/auditoria/status_execucao.md` (achados e invariantes) e marque a task como ✅ na matriz 10.2.
 7. **Toda modificação tem data, hora e motivo** em `docs/registro_modificacoes.md` (seção 10.7). Sem linha no registro, a mudança não está pronta.
-8. **Uso automático das skills Superpowers (orquestrador e subagentes):** sempre que uma skill em `/home/igoquintino/.gemini/config/plugins/superpowers/skills/<skill>/SKILL.md` for aplicável à tarefa, leia o `SKILL.md` e aplique seu processo automaticamente (`using-superpowers`, `subagent-driven-development`, `test-driven-development`, `verification-before-completion`, `systematic-debugging`, `requesting-code-review`, `receiving-code-review`, `writing-plans`). O orquestrador também deve instruir explicitamente o uso das skills Superpowers em toda chamada de subagente.
+8. **Uso automático das skills Superpowers (execução em linha por papel):** sempre que uma skill em `/home/igoquintino/.gemini/config/plugins/superpowers/skills/<skill>/SKILL.md` for aplicável à etapa atual, leia o `SKILL.md` e aplique seu processo automaticamente (`using-superpowers`, `writing-plans`, `executing-plans`, `test-driven-development`, `verification-before-completion`, `systematic-debugging`, `requesting-code-review`, `receiving-code-review`). **Não abrir subagentes** (`invoke_subagent`) no fluxo padrão; todas as etapas acontecem em linha na conversa principal com troca manual de modelo pelo autor (seção 10.5).
 9. **Loop de memória (`MEMORY.md`):** sempre que o autor corrigir uma abordagem, ou o `revisor-critico` apontar uma ressalva/armadilha recorrente, registre uma regra curta e acionável em `MEMORY.md` antes de encerrar a sessão. Se uma regra de `MEMORY.md` for promovida a decisão oficial ou ficar obsoleta, remova-a para manter o arquivo enxuto.
 10. **Uso sob demanda de MCPs:** consulte o MCP `context7` antes de implementar ou revisar integrações com bibliotecas externas (`rapidocr-onnxruntime`, OpenCV, Pydantic, FastAPI, React/Vitest) para confirmar assinaturas atualizadas (🛡️ INV-09), e use o MCP `playwright` para inspecionar acessibilidade/teclado do frontend (`:5173`) nas tasks de UI (`F7`).
 
@@ -298,9 +298,10 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 
 **Regras:**
 - **Não misture níveis** na mesma sessão. Uma task N1 que depende de uma N2 entra no **próximo** lote N1, depois que a N2 terminar.
+- **Planejamento antes da execução (todos os níveis):** o **Agente Chefe** sempre escreve o plano completo da sessão (arquivos, contratos, passos de código, casos de teste e invariantes 🛡️) **antes** de começar a editar código, e **para** para avisar o autor trocar o modelo em linha (seção 10.5).
 - **N1:** de 3 a 5 tasks por lote, com um commit por task.
 - **N2:** de 2 a 3 tasks da mesma fase ou do mesmo módulo.
-- **N3:** uma task por sessão. Escreva o plano antes do código (skill *writing-plans*) e peça revisão no fim (*requesting-code-review*).
+- **N3:** uma task por sessão, com plano detalhado do Agente Chefe (`writing-plans`) e auditoria completa no fim (`requesting-code-review`).
 - Task com `D*` só entra em lote depois que a decisão estiver registrada no `auditoria_tcc.md`.
 - Se um lote tiver uma task com 🛡️, **abra a sessão** listando quais invariantes estão em jogo (protocolo 10.4).
 
@@ -335,28 +336,37 @@ Sempre que uma task tocar um invariante da seção 2, seja porque a matriz 10.2 
 5. **Commit:** inclua a tag no título, por exemplo `feat(storage): corrections append-only [INV-01][INV-11]`.
 6. **Registro:** acrescente uma linha na tabela 2 de `docs/auditoria/status_execucao.md`.
 
-### 10.5 Orquestração: quem executa cada nível
+### 10.5 Execução em linha (sem subagentes) e aviso de troca de modelo
 
-O agente principal é o **orquestrador**: escolhe a sessão da tabela 10.3, delega, revisa e faz o commit. Os subagentes ficam em `.agents/agents/{agent_name}/agent.md ` e **nunca** fazem commit.
+**Regra fixa:** **nunca** abrir subagentes (`invoke_subagent`) no fluxo padrão de desenvolvimento (somente se o autor pedir explicitamente). Todo o trabalho acontece **em linha na mesma conversa**, e o **autor troca o modelo manualmente** a cada transição de etapa. Os arquivos em `.agents/agents/{papel}/agent.md` servem como **checklists de papel em linha** (e o executor nunca faz commit).
 
-| Nível | Subagente | Modelo | Lote por chamada |
-|:-----:|-----------|--------|------------------|
-| N1 | `executor-leve` | Flash ou Hydrogen | 3 a 5 tasks N1 |
-| N2 | `executor-medio` | Neon ou Argon | 2 ou 3 tasks da mesma fase ou módulo |
-| N3 | `revisor-critico` (modo **IMPLEMENTAR**) | o mesmo do orquestrador | 1 task |
-| Gate | `revisor-critico` (modo **REVISAR**, somente leitura) | o mesmo do orquestrador | qualquer entrega com 🛡️ |
+**Aviso obrigatório de troca de modelo (Gate de pausa):** antes de iniciar a execução de qualquer tarefa/lote, antes de passar para a revisão crítica/fechamento, ou ao retornar para correções após uma reprovação, o agente **DEVE encerrar o turno sem executar a próxima etapa** e exibir explicitamente este aviso para o autor trocar o modelo:
 
-**Fluxo:** orquestrador → executor (relatório no formato do agente) → se o lote tocou 🛡️, `revisor-critico` em modo REVISAR → com veredito APROVADO, o orquestrador commita com as tags `[INV-xx]` e atualiza `docs/auditoria/status_execucao.md`, a matriz `10.2` e `MEMORY.md`. Se o veredito for REPROVADO, a task volta para o mesmo executor junto com o relatório do revisor.
+```text
+🔄 TROCA DE MODELO — Próxima etapa: <EXECUÇÃO (N1/N2/N3) | REVISÃO CRÍTICA / FECHAMENTO | CORREÇÃO PÓS-REVISÃO>
+Papel/checklist: <.agents/agents/<papel>/agent.md> · Modelo sugerido: <modelo>
+Ação: troque o modelo em linha e responda para iniciar.
+```
+
+| Etapa / Nível | Papel (checklist em `.agents/agents/`) | Modelo sugerido | Responsabilidade em linha |
+|:-------------:|----------------------------------------|-----------------|---------------------------|
+| **Planejamento** | **Agente Chefe** (orquestrador) | Forte (Pro / Neon High) | Escolhe a sessão da tabela 10.3, sinaliza 🛡️ (10.4), escreve o **plano completo e acionável** (arquivos, contratos, passos de aplicação e testes previstos) para o executor apenas aplicar, e **emite o aviso `🔄 TROCA DE MODELO`** |
+| **Execução N1** | `executor-leve` | Flash ou Hydrogen | Apenas aplica o plano do Agente Chefe (3 a 5 tasks N1), roda a verificação rápida da(s) task(s), registra em `docs/registro_modificacoes.md` e **emite `🔄 TROCA DE MODELO`** para revisão/fechamento |
+| **Execução N2** | `executor-medio` | Neon ou Argon | Apenas aplica o plano do Agente Chefe (código + testes previstos no plano, 2 a 3 tasks N2), roda **somente os testes rápidos da(s) task(s)** (sem rodar a suíte completa), registra em `docs/registro_modificacoes.md` e **emite `🔄 TROCA DE MODELO`** para o Revisor Crítico |
+| **Execução N3** | `revisor-critico` (modo **IMPLEMENTAR**) | Forte (Pro / Neon High) | Aplica o plano da task N3 (1 por sessão), roda os testes da task, registra em `docs/registro_modificacoes.md` e **emite `🔄 TROCA DE MODELO`** (ou confirmação) para iniciar o Gate de revisão |
+| **Gate / Fechamento** | `revisor-critico` (modo **REVISAR**) + **Agente Chefe** | Forte (Pro / Neon High) | Roda a **suíte completa de testes** (`pytest`/`vitest`), lint, `pip check` e audita os **12 Invariantes**; com veredito `APROVADO` (ou `APROVADO COM RESSALVAS`), faz os commits com `[INV-xx]` e atualiza `agente.md`, `docs/auditoria/status_execucao.md`, `MEMORY.md` e `docs/registro_modificacoes.md`. Se `REPROVADO`, lista os ajustes objetivos e **emite `🔄 TROCA DE MODELO`** para o executor corrigir |
+
+**Fluxo resumido:** `Agente Chefe (planeja e sinaliza 🛡️) → ⏸️ avisa troca de modelo → Executor em linha (aplica o plano + teste rápido da task + registro) → ⏸️ avisa troca de modelo → Revisor Crítico / Chefe (suíte completa + auditoria dos 12 Invariantes + commit + fechamento)`.
 
 **Superpowers automáticos por papel** (`/home/igoquintino/.gemini/config/plugins/superpowers/skills/`):
-- **Orquestrador:** `using-superpowers`, `subagent-driven-development`, `requesting-code-review`, `verification-before-completion` e `systematic-debugging`.
-- **`executor-leve` (N1):** `verification-before-completion` antes de concluir qualquer lote; `test-driven-development` se a task incluir testes; `systematic-debugging` se algum comando falhar.
-- **`executor-medio` (N2):** `test-driven-development` (ciclo RED → GREEN → REFACTOR obrigatório), `verification-before-completion` antes do relatório, `systematic-debugging` diante de falhas e `receiving-code-review` ao corrigir apontamentos.
-- **`revisor-critico` (N3 / Gate):** no modo IMPLEMENTAR, `writing-plans`, `test-driven-development`, `systematic-debugging` e `verification-before-completion`; no modo REVISAR, `requesting-code-review` e `verification-before-completion`.
+- **Agente Chefe (Planejamento e Fechamento):** `using-superpowers`, `writing-plans`, `requesting-code-review`, `verification-before-completion` e `systematic-debugging`.
+- **`executor-leve` (Execução N1 em linha):** `executing-plans`, `verification-before-completion` (na checagem rápida da task) e `systematic-debugging` se algum comando falhar.
+- **`executor-medio` (Execução N2 em linha):** `executing-plans`, `test-driven-development` (aplicando código + testes previstos no plano com validação rápida da task), `systematic-debugging` diante de falhas e `receiving-code-review` ao corrigir apontamentos.
+- **`revisor-critico` (Execução N3 / Gate em linha):** no modo IMPLEMENTAR, `writing-plans`, `executing-plans`, `test-driven-development`, `systematic-debugging` e `verification-before-completion`; no modo REVISAR, `requesting-code-review` e `verification-before-completion` (suíte completa + 12 Invariantes).
 
 ### 10.7 Registro de modificações (data, hora e motivo)
 
-**Vale para tudo e para todos** (autor, orquestrador, subagentes): cada arquivo criado, editado, apagado ou movido ganha uma linha em [`docs/registro_modificacoes.md`](./docs/registro_modificacoes.md).
+**Vale para tudo e para todos** (autor e todos os papéis em linha): cada arquivo criado, editado, apagado ou movido ganha uma linha em [`docs/registro_modificacoes.md`](./docs/registro_modificacoes.md).
 
 | Coluna | Como preencher |
 |--------|----------------|
@@ -369,5 +379,5 @@ O agente principal é o **orquestrador**: escolhe a sessão da tabela 10.3, dele
 | Commit | Hash curto, ou `pendente` |
 
 - **Só acrescentar.** Linhas antigas não são apagadas nem editadas; correção vira linha nova.
-- **Subagentes** registram as próprias mudanças e repetem as linhas no relatório final. O **orquestrador** confere, completa a coluna Commit depois de commitar e registra as próprias edições.
+- **Executores em linha** registram as próprias mudanças com `pendente` na coluna Commit. O **Agente Chefe (orquestrador)** confere na etapa de revisão/fechamento, completa a coluna Commit depois de commitar e registra as próprias edições.
 - A **mensagem de commit** repete o motivo no corpo (o título segue o padrão da 10.4).
