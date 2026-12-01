@@ -243,7 +243,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T3.1 ✅ | `download_models.py` + manifest SHA-256 (`det`/`cls`/`rec` ONNX) | N2 | 🛡️ INV-07, INV-08, INV-09, INV-11 | D1 ✅ (Log #32) |
 | T3.2 ✅ | Wrapper OCR ONNX (`rapidocr-onnxruntime`, *lazy singleton*) | N3 | 🛡️ INV-05, INV-08, INV-09, INV-11, INV-12 | D1 ✅ (Log #32), T3.1 ✅ |
 | T3.3 | Roteador de extratores | N2 | 🛡️ INV-01, INV-05 | T2.6, T3.2 |
-| T3.4 | Cliente Cloudflare em lote (`httpx`, retries) | N3 | 🛡️ INV-05, INV-07, INV-09 | T3.8 |
+| T3.4 ✅ | Cliente Cloudflare em lote (`httpx`, retries) | N3 | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-07, INV-09, INV-10, INV-11, INV-12 | T3.8 ✅ |
 | T3.5 ✅ | Mosaico *few-shot* versionado | N1 | 🛡️ INV-04 | — |
 | T3.6 | Teste de LGPD (nada periférico vai para a nuvem) | N2 | 🛡️ INV-05 | T3.3 |
 | T3.7 | Confirmar `seed` e `response_format` na Cloudflare | N1 | 🛡️ INV-09 | chave real (autor) |
@@ -322,6 +322,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S11 | N3 | **T3.2** | 🛡️ INV-05, INV-08, INV-09, INV-11, INV-12 | S10 ✅ (concluída) |
 | S12 | N3 | **T2.6** | 🛡️ INV-03, INV-04, INV-10, INV-12 | S11 ✅ (concluída) |
 | S13 | N3 | **T2.5** | 🛡️ INV-03, INV-04, INV-08, INV-10, INV-12 | S12 ✅ (concluída) |
+| S14 | N3 | **T3.4** | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-07, INV-09, INV-10, INV-11, INV-12 | S13 ✅ (concluída) |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
 ### 10.4 Protocolo de sinalização de invariantes 🛡️
