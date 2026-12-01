@@ -5,12 +5,14 @@
 
 ---
 
-## 1. Status dos achados da auditoria (atualizado em 30/11/2026)
+## 1. Status dos achados da auditoria (atualizado em 01/12/2026)
 
 ### Resolvidos
 
 | Achado | Resolução |
 |--------|-----------|
+| **A7 / M10 / M11 / T0.4** `requirements.txt` do Python 3.13 com pacotes sem uso/pesados e `requests` em produção | `backend/requirements.txt` limpo com 13 dependências diretas fixadas (`==`) para Python 3.12.3 incluindo `rapidocr-onnxruntime==1.4.4`; `requests`, `asarPy`, `cloudpickle`, `opentelemetry-api`, `jiwer`, `scikit-learn` e `scipy` removidos de produção; ferramentas de teste/lint/avaliação isoladas em `backend/requirements-dev.txt` (`f87778f`) |
+| **C3 (parcial) / T3.1** Manifesto SHA-256 e download verificado dos pesos ONNX | `backend/models/manifest.json` fixa URLs HTTPS imutáveis, `size_bytes` e SHA-256 de `det`/`cls`/`rec`; `backend/scripts/download_models.py` faz streaming de 64 KB via `httpx` com aborto precoce ao exceder `size_bytes` e gravação atômica; `backend/Dockerfile` adiciona `OMP_NUM_THREADS=1`, restauração `opencv-python-headless==5.1.0.95` e camada cacheável dos modelos (`a1da45c`; resta `T3.2` para o wrapper OCR ONNX) |
 | **M4 / T2.9** Limiares *hardcoded* em `vision_grid.py` | Todos os 10 limiares de visão (`empty_ink_threshold`, `min_cell_px`, `multi_table_min_area_ratio`, `margin_rotation_candidates`, `cell_padding_px`, `max_long_edge_px`, `row_projection_ratio_threshold`, `col_projection_ratio_threshold`, `ink_inner_margin_ratio`, `ink_min_std_dev`) lidos e validados de `profile.layout.vision` e `profile.schema.json` (`d657783`, `0172415`) |
 | **T3.5** Mosaico *few-shot* das 6 notações versionado | `tally_mosaic.py` + `backend/profiles/assets/tally_few_shot_v1.png` (`|`, `L`, `⊔`, `□`, `⧄`, `□ |`) referenciado por `few_shot_mosaic_path` em `tally_rules` de `OVOS_INT` e `OVOS_QUEB` no Perfil #01 (`0172415`) |
 | **T7.9** Página `/perfis` somente leitura | `ProfilesPage.jsx` em CSS puro com lista selecionável, resumo de colunas e regras (`auto_correct: false`), JSON formatado, download local via `Blob` e estados de erro/recuperação + mock de `fetch` em `routing_and_lgpd.test.jsx` (`0db3733`) |
@@ -44,16 +46,14 @@
 
 | ID | Sev. | Achado | Task |
 |----|:----:|--------|------|
-| C3 | 🔴 | `rapidocr-onnxruntime` definido (D1, Log #32), ainda pendente de instalação em `requirements.txt` + pesos ONNX / `download_models.py` | T0.4, T3.1–T3.2 |
+| C3 | 🟠 | `rapidocr-onnxruntime==1.4.4`, `manifest.json` e `download_models.py` concluídos (`f87778f`, `a1da45c`); resta implementar o wrapper OCR ONNX (*lazy singleton*) | T3.2 |
 | C4 | 🔴 | Contradição PP-StructureV3 × "sem PaddlePaddle" | D2, T9.5 |
 | C5 | 🟠 | Múltiplas tabelas (`T2.1`) resolvido (`6665216`); resta apenas o alerta `ink_outside_grid` para tinta manuscrita fora de qualquer grade | T2.2 |
 | A2 | 🟠 | Sem auto-orientação nem deskew (foto a 180° falha) | T2.4, T2.5 |
 | A4 | 🟠 | Não existe `column_map` (`col_idx` → `canonical_name`) | T2.6 |
 | A5 | 🟠 | Avaliador de regras seguro inexistente | T4.1 |
-| A7 | 🟠 | `requirements.txt` ainda congelado no ambiente 3.13 anterior (D5/T0.3 resolvidos: local e `.venv` já operam em 3.12.3) | T0.4, T9.1 |
 | M2 | 🟡 | Histograma de projeção citado no TCC não está implementado | T2.10 |
 | M3 | 🟡 | Margem vertical fixa em 90° (testar 90° e 270°) | T2.8 |
-| M10/M11 | 🟡 | `requirements` com pacotes sem uso (`asarPy`, `cloudpickle`, `opentelemetry-api`, `scikit-learn`/`scipy` pesados); `pandas` citado mas desnecessário (usar `csv` da stdlib) | T0.4 |
 | M12 | 🟡 | Confirmar se a Cloudflare aceita `seed` e `response_format` | T3.7 |
 | — | 🔵 | `auditoria_tcc.md`: reavaliar o Log #04 (o Jev aceita `image_url`) | T5.4 |
 | — | 🟡 | EXIF/GPS dos JPEG de teste não verificado; origem e consentimento a confirmar pelo autor (revisão S1) | autor |
@@ -62,6 +62,7 @@
 | — | 🔵 | Ressalvas do S1: dia da semana do Log #31 (25/11 = quarta); texto de `score` (critérios ordinais) e `probabilities` do `choice`; identificadores indiretos (disciplina/grupo, mão/roupa) no README das imagens; grep de segredo com padrão `cfut_[A-Za-z0-9]{20}` | próximo lote N1 |
 | — | 🔵 | Ressalvas S5: parada dupla de `Tab`/foco em `.sr-only-input` e reset de rotação/`dragLeave` em `ImageUpload.jsx` (`T7.7`/F7); contraste de `--color-primary` no modo escuro/hover em `tokens.css` (F7) *(repasse de `force_rotation` e conversão PNG/WebP → JPEG na normalização de imagem resolvidos na T2.11 `4742932`)* | F7 |
 | — | 🔵 | Ressalvas S6: exibir `document_alerts` e `footer_notes` em `ReviewPage.jsx` (`T7.6`/`T7.8`); listener `wheel` não-passivo opcional em `ImageViewer.jsx` (`T7.7`) *(mock de `fetch` em `routing_and_lgpd.test.jsx` resolvido na T7.9 `0db3733`)* | F7 |
+| — | 🟡 | Ressalvas S10: validar `docker build` real e `docker stats` (< 512 MB) em ambiente com Docker (ausente neste host); auditar limpeza de `opencv_python.libs` (~203 MB puxada transitivamente por `rapidocr-onnxruntime`) e evitar duplicação manual da versão de `opencv-python-headless` entre `requirements.txt` e `Dockerfile` | T9.1 |
 ---
 
 ## 2. Registro de toques em invariantes (antiga tabela 10.5)
@@ -92,3 +93,5 @@
 | 30/11/2026 | 13:58 | T2.9 | 🛡️ INV-04, INV-05, INV-08 | Todos os 10 limiares de `vision_grid.py` lidos e validados de `profile.layout.vision` e `profile.schema.json`, sem literais *hardcoded* nos métodos de visão | `test_vision_grid.py` (22 passed), `test_profile_loader.py` (34 passed, 150 total); revisão S9 APROVADO; commits `d657783`, `0172415` |
 | 30/11/2026 | 14:01 | T3.5 | 🛡️ INV-04 | Gerador determinístico `tally_mosaic.py` e asset `backend/profiles/assets/tally_few_shot_v1.png` com as 6 notações (`|`, `L`, `⊔`, `□`, `⧄`, `□ |`) referenciado por `few_shot_mosaic_path` em `tally_rules` no Perfil #01 | `test_profile_loader.py` (34 passed); revisão S9 APROVADO; commit `0172415` |
 | 30/11/2026 | 13:58 | T7.9 | 🛡️ INV-05, INV-12 | `ProfilesPage.jsx` preenchida no local em CSS puro com lista selecionável, resumo de colunas e regras (`auto_correct: false`), JSON formatado e download via `Blob`, sem URLs externas | `profiles_page.test.jsx` (6 passed, 23 total) + `vite build` + inspeção A11y via Playwright MCP; revisão S9 APROVADO; commit `0db3733` |
+| 01/12/2026 | 11:49 | T0.4 | 🛡️ INV-07, INV-08, INV-09 | `requirements.txt` enxuto com 13 dependências diretas fixadas (`==`) em Python 3.12.3 incluindo `rapidocr-onnxruntime==1.4.4`, removendo `requests` e pacotes obsoletos/pesados; ferramentas dev/teste/avaliação isoladas em `requirements-dev.txt` | `test_requirements.py` (6 passed, 182 total) + `pip check` + `ruff check`; revisão S10 APROVADO COM RESSALVAS; commit `f87778f` |
+| 01/12/2026 | 11:49 | T3.1 | 🛡️ INV-07, INV-08, INV-09, INV-11 | `models/manifest.json` com URLs HTTPS imutáveis, `size_bytes` e SHA-256 de `det`/`cls`/`rec`; `scripts/download_models.py` em streaming de 64 KB via `httpx` com aborto precoce ao exceder `size_bytes` e gravação atômica; `Dockerfile` com `OMP_NUM_THREADS=1`, restauração `opencv-python-headless==5.1.0.95` e camada cacheável dos pesos ONNX | `test_download_models.py` (26 passed, 182 total) + `--verify-only` (`det`/`cls`/`rec` OK) + `RapidOCR` smoke test + `ldd` headless + grep de segredos vazio; revisão S10 APROVADO COM RESSALVAS; commit `a1da45c` |

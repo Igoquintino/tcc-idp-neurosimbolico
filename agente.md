@@ -212,7 +212,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T0.1 ✅ | Revogar e regenerar as chaves | N1 | 🛡️ INV-11 | — |
 | T0.2 ✅ | Corrigir o `.gitignore` | N1 | 🛡️ INV-11 | — |
 | T0.3 ✅ | Python 3.12.3 local + recriar o `.venv` | N1 | 🛡️ INV-09 | D5 ✅ (Log #32) |
-| T0.4 | `requirements` prod/dev + `rapidocr-onnxruntime` | N2 | 🛡️ INV-07, INV-08, INV-09 | D1 ✅ (Log #32) |
+| T0.4 ✅ | `requirements` prod/dev + `rapidocr-onnxruntime` | N2 | 🛡️ INV-07, INV-08, INV-09 | D1 ✅ (Log #32) |
 | T0.5 ✅ | `main.py` mínimo com `/api/health` | N1 | — | — |
 | T0.6 ✅ | `package.json`, `index.html`, `vite.config.js`, `App.jsx` mínimo | N1 | — | — |
 | T0.7 ✅ | README das imagens de teste (origem, consentimento, anonimização) | N1 | 🛡️ INV-05 | — |
@@ -240,7 +240,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T2.10 | Histograma de projeção: implementar ou documentar (M2) | N2 | — | — |
 | T2.11 ✅ | Reduzir para ~2500 px + `VisionResult` | N2 | 🛡️ INV-08, INV-11 | — |
 | **F3 — Extração** |||||
-| T3.1 | `download_models.py` + manifest SHA-256 (`det`/`cls`/`rec` ONNX) | N2 | 🛡️ INV-09 | D1 ✅ (Log #32) |
+| T3.1 ✅ | `download_models.py` + manifest SHA-256 (`det`/`cls`/`rec` ONNX) | N2 | 🛡️ INV-07, INV-08, INV-09, INV-11 | D1 ✅ (Log #32) |
 | T3.2 | Wrapper OCR ONNX (`rapidocr-onnxruntime`, *lazy singleton*) | N3 | 🛡️ INV-08 | D1 ✅ (Log #32), T3.1 |
 | T3.3 | Roteador de extratores | N2 | 🛡️ INV-01, INV-05 | T2.6, T3.2 |
 | T3.4 | Cliente Cloudflare em lote (`httpx`, retries) | N3 | 🛡️ INV-05, INV-07, INV-09 | T3.8 |
@@ -317,8 +317,8 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S7 | N2 | **T2.3, T2.7, T2.11** | 🛡️ INV-03, INV-04, INV-05, INV-08, INV-10, INV-11, INV-12 | — |
 | S8 | N3 | **T2.1** | 🛡️ INV-03, INV-04, INV-05, INV-08, INV-10, INV-12 | S7 |
 | S9 | N1 | **T2.9, T3.5, T7.9** *(T0.3 já ✅; T9.5 retida por D2)* | 🛡️ INV-04, INV-05, INV-08, INV-12 | D1 ✅, D5 ✅; falta D2 (para T9.5) |
-| S10 | N2 | T0.4, T3.1 | 🛡️ INV-07, INV-08, INV-09 | D1 ✅ (desbloqueada) |
-| S11 | N3 | T3.2 | 🛡️ INV-08 | S10 |
+| S10 | N2 | **T0.4, T3.1** | 🛡️ INV-07, INV-08, INV-09, INV-11 | D1 ✅ (concluída) |
+| S11 | N3 | T3.2 | 🛡️ INV-08 | S10 ✅ (desbloqueada) |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
 ### 10.4 Protocolo de sinalização de invariantes 🛡️
