@@ -232,7 +232,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T2.2 | Alerta `ink_outside_grid` | N2 | 🛡️ INV-03, INV-10 | T2.1 |
 | T2.3 ✅ | Índice de coluna por `col_idx` (A3) | N2 | 🛡️ INV-03, INV-04, INV-10 | — |
 | T2.4 | Auto-orientação 0/90/180/270 (A2) | N3 | 🛡️ INV-08 | D2, T3.2 |
-| T2.5 | Deskew / perspectiva sem dilatação | N3 | 🛡️ INV-03 | T2.1 |
+| T2.5 ✅ | Deskew / perspectiva sem dilatação | N3 | 🛡️ INV-03, INV-04, INV-08, INV-10, INV-12 | T2.1 ✅ |
 | T2.6 ✅ | `column_map` por Jaro-Winkler no cabeçalho (A4) | N3 | 🛡️ INV-03, INV-04, INV-10, INV-12 | T2.3 ✅, T3.2 ✅ |
 | T2.7 ✅ | Recorte sem invadir células vizinhas (M1) | N2 | 🛡️ INV-05 | — |
 | T2.8 | Margem vertical 90°/270° (M3) | N2 | 🛡️ INV-05 | T3.2 |
@@ -321,6 +321,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S10 | N2 | **T0.4, T3.1** | 🛡️ INV-07, INV-08, INV-09, INV-11 | D1 ✅ (concluída) |
 | S11 | N3 | **T3.2** | 🛡️ INV-05, INV-08, INV-09, INV-11, INV-12 | S10 ✅ (concluída) |
 | S12 | N3 | **T2.6** | 🛡️ INV-03, INV-04, INV-10, INV-12 | S11 ✅ (concluída) |
+| S13 | N3 | **T2.5** | 🛡️ INV-03, INV-04, INV-08, INV-10, INV-12 | S12 ✅ (concluída) |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
 ### 10.4 Protocolo de sinalização de invariantes 🛡️
