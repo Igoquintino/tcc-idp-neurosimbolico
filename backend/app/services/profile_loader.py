@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from app.pipeline.rule_engine import RuleSyntaxError, validate_rule_expression
 from app.schemas import ProfileSummary
 
 logger = logging.getLogger(__name__)
@@ -164,10 +165,36 @@ def _validate_node(
 def validate_profile_data(
     data: dict[str, Any], schema: dict[str, Any] | None = None
 ) -> None:
-    """Valida um dicionário de perfil contra `profile.schema.json`."""
+    """Valida um dicionário de perfil contra `profile.schema.json` e a AST whitelist das regras."""
     resolved_schema = schema if schema is not None else load_profile_schema()
     errors: list[str] = []
     _validate_node(data, resolved_schema, "", errors)
+
+    if isinstance(data, dict):
+        raw_columns = data.get("columns")
+        allowed_columns: set[str] | None = (
+            {
+                col["canonical_name"]
+                for col in raw_columns
+                if isinstance(col, dict) and isinstance(col.get("canonical_name"), str)
+            }
+            if isinstance(raw_columns, list)
+            else None
+        )
+        raw_rules = data.get("validation_rules")
+        if isinstance(raw_rules, list):
+            for idx, rule in enumerate(raw_rules):
+                if isinstance(rule, dict) and isinstance(rule.get("expression"), str):
+                    try:
+                        validate_rule_expression(
+                            rule["expression"],
+                            allowed_columns=allowed_columns,
+                        )
+                    except RuleSyntaxError as exc:
+                        errors.append(
+                            f"validation_rules[{idx}].expression: {exc}"
+                        )
+
     if errors:
         raise ProfileValidationError(errors)
 

@@ -492,4 +492,37 @@ def test_few_shot_mosaic_asset_and_profile_reference_t3_5() -> None:
     assert np.count_nonzero(sixth_gray[:, mid_x:] < 120) > 40
 
 
+@pytest.mark.parametrize(
+    "malicious_expr",
+    [
+        "__import__('os').system('id')",
+        "QTD_CONTADA.__class__",
+        "QTD_CONTADA ** 99",
+        "COL_DESCONHECIDA > 1",
+    ],
+)
+def test_profile_loader_rejects_malicious_or_unknown_rule_expression_t4_1(
+    malicious_expr: str, tmp_path: Path
+) -> None:
+    """INV-06 / T4.1: expressões maliciosas ou colunas desconhecidas falham no carregamento."""
+    bad = _minimal_generic_profile()
+    bad["validation_rules"][0]["expression"] = malicious_expr
+
+    with pytest.raises(ProfileValidationError) as exc_info:
+        validate_profile_data(bad)
+    assert "validation_rules[0].expression" in str(exc_info.value)
+
+    bad_path = tmp_path / "generic_inventory_v1.json"
+    bad_path.write_text(json.dumps(bad), encoding="utf-8")
+    with pytest.raises(ProfileValidationError):
+        load_profile("generic_inventory_v1", profiles_dir=tmp_path)
+
+
+def test_profile_01_validation_rules_pass_rule_engine_ast_whitelist_t4_1() -> None:
+    """Perfil #01 passa na validação AST whitelist com todas as regras válidas."""
+    profile = load_profile("zootecnia_controle_semanal_v1", profiles_dir=PROFILES_DIR)
+    assert len(profile["validation_rules"]) == 2
+
+
+
 
