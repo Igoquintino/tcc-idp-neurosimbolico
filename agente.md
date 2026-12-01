@@ -249,7 +249,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T3.7 | Confirmar `seed` e `response_format` na Cloudflare | N1 | 🛡️ INV-09 | chave real (autor) |
 | T3.8 ✅ | Modo mock com fixtures determinísticas | N1 | — | — |
 | **F4 — Simbólica** |||||
-| T4.1 | `rule_engine.py` (AST *whitelist*) | N3 | 🛡️ INV-06, INV-02 | T1.3 |
+| T4.1 ✅ | `rule_engine.py` (AST *whitelist*) | N3 | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-06, INV-10, INV-12 | T1.3 ✅ |
 | T4.2 | Regex + sanitizador só em `parsed_value` | N2 | 🛡️ INV-01, INV-02 | — |
 | T4.3 | Jaro-Winkler para cabeçalhos e aliases | N1 | 🛡️ INV-04 | T2.6 |
 | T4.4 | Regras de linha e de faixa (só `warning`) | N2 | 🛡️ INV-02, INV-03, INV-10 | T4.1 |
@@ -323,6 +323,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S12 | N3 | **T2.6** | 🛡️ INV-03, INV-04, INV-10, INV-12 | S11 ✅ (concluída) |
 | S13 | N3 | **T2.5** | 🛡️ INV-03, INV-04, INV-08, INV-10, INV-12 | S12 ✅ (concluída) |
 | S14 | N3 | **T3.4** | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-07, INV-09, INV-10, INV-11, INV-12 | S13 ✅ (concluída) |
+| S15 | N3 | **T4.1** | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-06, INV-10, INV-12 | S14 ✅ (concluída) |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
 ### 10.4 Protocolo de sinalização de invariantes 🛡️
