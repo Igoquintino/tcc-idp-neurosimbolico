@@ -246,7 +246,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T3.4 ✅ | Cliente Cloudflare em lote (`httpx`, retries) | N3 | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-07, INV-09, INV-10, INV-11, INV-12 | T3.8 ✅ |
 | T3.5 ✅ | Mosaico *few-shot* versionado | N1 | 🛡️ INV-04 | — |
 | T3.6 ✅ | Teste de LGPD (nada periférico vai para a nuvem) | N2 | 🛡️ INV-04, INV-05, INV-07, INV-11 | T3.3 ✅ |
-| T3.7 | Confirmar `seed` e `response_format` na Cloudflare | N1 | 🛡️ INV-09 | chave real (autor) |
+| T3.7 ✅ | Confirmar `seed` e `response_format` na Cloudflare | N1 | 🛡️ INV-02, INV-03, INV-04, INV-09 | chave real (autor ✅, Log #35) |
 | T3.8 ✅ | Modo mock com fixtures determinísticas | N1 | — | — |
 | **F4 — Simbólica** |||||
 | T4.1 ✅ | `rule_engine.py` (AST *whitelist*) | N3 | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-06, INV-10, INV-12 | T1.3 ✅ |
@@ -327,6 +327,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S16 | N2 | **T2.10, T2.8, T2.2** (Fase F2 Visão concluída exceto T2.4/D2) | 🛡️ INV-03, INV-04, INV-05, INV-08, INV-10, INV-12 | S15 ✅ (concluída) |
 | S17 | N3 | **T2.4** (Fechamento de D2 no Log #34 — **Fase F2 Visão 100% concluída: 11/11**) | 🛡️ INV-03, INV-04, INV-05, INV-07, INV-08, INV-09, INV-10, INV-11, INV-12 | D2 ✅, S16 ✅ (concluída) |
 | S18 | N2 | **T3.3, T3.6** (Fase F3 Extração 7/8 — resta apenas T3.7 com chave real) | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-07, INV-10, INV-12 | S17 ✅ (concluída) |
+| S19 | N1 | **T3.7** (Achado M12 / Log #35 — **Fase F3 Extração 100% concluída: 8/8**) | 🛡️ INV-02, INV-03, INV-04, INV-09 | chave real (autor ✅), S18 ✅ (concluída) |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
 ### 10.4 Protocolo de sinalização de invariantes 🛡️

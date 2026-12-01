@@ -509,3 +509,19 @@ Na integração com o modelo `typesafe/jev-1.14` (`POST https://openrouter.ai/ap
   * **Documentos de governança e backlog (`agente.md`, `docs/auditoria/status_execucao.md`, `docs/auditoria/06_backlog_tasks.md`):** Atualizados com o fechamento de **D2**, conclusão de **T2.4** (Fase F2 11/11) e desbloqueio da task documental `T9.5`.
 * **Decisões ainda pendentes:** **D3** (persistência), **D4** (síncrono vs. assíncrono), **D6** (granularidade das chamadas ao Jev) e **D7** (formato regional do CSV).
 * **Deletado / Descartado:** Uso do `PP-StructureV3` como dependência de visão/orientação no pipeline.
+
+---
+
+### Log #35
+* **Data:** 01/12/2026
+* **Dia da semana:** Terça-feira
+* **Hora:** 17h56
+* **Status:** Validação empírica de `seed` e `response_format` na Cloudflare Workers AI (**Task `T3.7` / Achado `M12` concluídos — Fase F3 Extração 100% concluída: 8/8**)
+* **Acrescentado:**
+  * **Sondagem empírica real contra Cloudflare Workers AI (`POST .../ai/v1/chat/completions`, modelo `@cf/google/gemma-4-26b-a4b-it`, payload completo com `temperature=0.0`, `seed=42`, `response_format={"type":"json_object"}` e recorte sintético anônimo `□` = 4, respeitando 🛡️ INV-05 e 🛡️ INV-11):**
+    * **Aceitação dos parâmetros:** as 3 execuções consecutivas retornaram **`HTTP 200`** (nenhuma rejeição HTTP 400 para `seed` ou `response_format`).
+    * **Formato JSON:** as execuções 1 e 2 (`12719 ms` e `9932 ms`) devolveram JSON puro válido (`{"cells":[{"cell_id":"b1-r1-SYNTH_TALLY","total":4,"subgroups":[],"legible":true}]}`), acertando `total=4` sem necessidade de parser de cercas Markdown na saída.
+    * **Limitações observadas para o artigo (🛡️ INV-09 / M12):** o endpoint retornou `system_fingerprint: null` e `IDENTICAL_ACROSS_3_RUNS: False` — a execução 3 (`19202 ms`) retornou `HTTP 200` com `content: ""` (indicando exaustão do orçamento anterior de `max_tokens=600` por tokens internos de raciocínio do modelo MoE), e as execuções 1 e 2 omitiram os elementos de `subgroups` (`[]`) espelhando o placeholder anterior do prompt. Confirma-se que `seed=42` + `temperature=0.0` atuam apenas como determinismo *best-effort* na inferência serverless em GPU da Cloudflare, reforçando a necessidade da validação simbólica (`VlmTallyItem`) e da revisão HITL.
+* **Modificado:**
+  * **Endurecimento cirúrgico em `backend/app/pipeline/vlm_client.py`:** `_SYSTEM_PROMPT` atualizado (sem termos de domínio, 🛡️ INV-04) para exemplificar `"subgroups":[4,3]` com instrução explícita de `sum(subgroups) == total` (mantendo a validação estrita sem auto-correção em `VlmTallyItem`, 🛡️ INV-02); orçamento `max_tokens` ampliado de `600` para `1200`; e tratamento de `HTTP 200` com `content` vazio/em branco convertido em retry com backoff exponencial até `HTTP_MAX_RETRIES`, emitindo `vlm_invalid_output` (`source="extractor"`) se persistir vazio (🛡️ INV-03).
+* **Deletado / Descartado:** Suposição de determinismo estrito garantido por `seed` na Workers AI sem validação/retry na camada cliente.
