@@ -19,6 +19,7 @@ import pytest
 from app.config import get_settings
 from app.main import app
 from app.pipeline.ocr_onnx import (
+    REQUIRED_MODEL_ROLES,
     OcrModelError,
     OcrOnnxEngine,
     get_ocr_engine,
@@ -310,7 +311,11 @@ def test_real_rapidocr_reads_synthetic_digits_and_header() -> None:
     """Critério T3.2: RapidOCR real lê dígitos/cabeçalho/data e devolve vazio em recorte branco."""
     real_models_dir = BACKEND_DIR / "models"
     manifest = json.loads((real_models_dir / "manifest.json").read_text(encoding="utf-8"))
-    expected_hashes = {role: entry["sha256"] for role, entry in manifest["models"].items()}
+    expected_hashes = {
+        role: entry["sha256"]
+        for role, entry in manifest["models"].items()
+        if role in REQUIRED_MODEL_ROLES
+    }
 
     engine = get_ocr_engine(real_models_dir)
     assert is_ocr_loaded() is True

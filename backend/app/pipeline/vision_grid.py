@@ -69,6 +69,8 @@ class VisionGridProcessor:
         deskew_min_angle_deg: float = 0.25,
         deskew_max_angle_deg: float = 15.0,
         outside_grid_ink_threshold: float = 0.015,
+        auto_orientation_enabled: bool = True,
+        orientation_confidence_threshold: float = 0.70,
         margin_rotation_candidates: Optional[List[int] | Tuple[int, ...]] = None,
     ):
         if cell_padding_px < 0:
@@ -210,6 +212,21 @@ class VisionGridProcessor:
                 min_inclusive=False,
             )
         )
+        raw_auto_ori = vision_cfg.get("auto_orientation_enabled", auto_orientation_enabled)
+        if not isinstance(raw_auto_ori, bool):
+            raise ValueError("auto_orientation_enabled deve ser booleano (INV-04).")
+        self.auto_orientation_enabled: bool = raw_auto_ori
+        self.orientation_confidence_threshold: float = float(
+            _coerce_bounded_number(
+                vision_cfg.get(
+                    "orientation_confidence_threshold", orientation_confidence_threshold
+                ),
+                name="orientation_confidence_threshold",
+                as_int=False,
+                min_val=0.0,
+                max_val=1.0,
+            )
+        )
 
         default_candidates = (
             [90, 270] if margin_rotation_candidates is None else list(margin_rotation_candidates)
@@ -286,6 +303,212 @@ class VisionGridProcessor:
     def load_image(self, image_bytes: bytes, force_rotate_deg: int = 0) -> np.ndarray:
         img, _, _ = self.normalize_image(image_bytes, force_rotate_deg=force_rotate_deg)
         return img
+
+    @staticmethod
+    def _rotate_image(img: np.ndarray, rotate_deg_cw: int) -> np.ndarray:
+        rot_flag = _CV2_ROTATE_FLAGS.get(int(rotate_deg_cw))
+        if rot_flag is None:
+            return img
+        return cv2.rotate(img, rot_flag)
+
+    def _score_orientation_candidate(
+        self,
+        cand_img: np.ndarray,
+        orientation_text_reader: Callable[[np.ndarray], List[Tuple[str, float]]],
+    ) -> float:
+        """Pontua uma rotação candidata lendo o topo/cabeçalho da 1ª tabela com o OCR local contra o perfil (INV-04)."""
+        h, w = cand_img.shape[:2]
+        if h <= 0 or w <= 0:
+            return 0.0
+
+        upper_h = max(1, int(round(h * 0.35)))
+        has_valid_table = False
+        try:
+            structures = self._detect_table_structures(cand_img)
+            if structures:
+                has_valid_table = True
+                first_y_lines = structures[0][0]
+                if len(first_y_lines) >= 2:
+                    header_idx = min(2, len(first_y_lines) - 1)
+                    upper_h = min(h, max(1, int(first_y_lines[header_idx]) + 10))
+        except (ValueError, RuntimeError):
+            pass
+
+        upper_band = cand_img[0:upper_h, 0:w]
+        lines = orientation_text_reader(upper_band) or []
+        if not lines:
+            return 0.0
+
+        anchor_header = str(self.layout_cfg.get("block_anchor_header") or "").strip().upper()
+        doc_title = str(self.profile.get("document_title") or "").strip().upper()
+        columns = self.profile.get("columns") or []
+        threshold = self.header_match_threshold
+
+        score = 0.0
+        matched_columns: set[str] = set()
+        anchor_matched = False
+        title_matched = False
+        valid_confs: list[float] = []
+
+        for raw_text, raw_conf in lines:
+            text = str(raw_text or "").strip().upper()
+            if not text:
+                continue
+            try:
+                conf = float(raw_conf)
+            except (TypeError, ValueError):
+                conf = 0.0
+            conf = max(0.0, min(1.0, conf)) if np.isfinite(conf) else 0.0
+            if conf <= 0.0:
+                continue
+            valid_confs.append(conf)
+
+            if (
+                not title_matched
+                and doc_title
+                and (
+                    doc_title in text
+                    or is_anchor_match(text, doc_title, threshold=max(0.70, threshold - 0.10))
+                )
+            ):
+                score += 3.0 * conf
+                title_matched = True
+
+            if (
+                not anchor_matched
+                and anchor_header
+                and is_anchor_match(text, anchor_header, threshold=threshold)
+            ):
+                score += 2.0 * conf
+                anchor_matched = True
+
+            for col in columns:
+                canonical = str(col.get("canonical_name") or "").strip()
+                if not canonical or canonical in matched_columns:
+                    continue
+                aliases = [canonical, *(str(a) for a in (col.get("aliases") or []))]
+                if any(
+                    is_anchor_match(text, alias, threshold=threshold)
+                    for alias in aliases
+                    if str(alias).strip()
+                ):
+                    score += 1.0 * conf
+                    matched_columns.add(canonical)
+                    break
+
+        if score <= 0.0 or not valid_confs:
+            return 0.0
+        mean_conf = float(sum(valid_confs)) / float(len(valid_confs))
+        table_bonus = 1.5 if has_valid_table else 1.0
+        return score * mean_conf * table_bonus
+
+    def detect_and_correct_orientation(
+        self,
+        img: np.ndarray,
+        *,
+        orientation_classifier: Optional[Callable[[np.ndarray], Tuple[int, float]]] = None,
+        orientation_text_reader: Optional[Callable[[np.ndarray], List[Tuple[str, float]]]] = None,
+        alerts_out: Optional[List[Alert]] = None,
+    ) -> Tuple[np.ndarray, Literal[0, 90, 180, 270]]:
+        """
+        Detecta e corrige orientação 0°/90°/180°/270° (T2.4 / D2 / INV-03 / INV-04 / INV-08):
+        1) Classificador ONNX local (`orientation_classifier`); se confiança >= limiar do perfil, aplica direto.
+        2) Caso contrário (baixa confiança, falha ou ausente), executa fallback de varredura 0/90/180/270
+           via `orientation_text_reader` pontuando a âncora e aliases configurados no perfil.
+        """
+        if not self.auto_orientation_enabled:
+            return img, 0
+        if orientation_classifier is None and orientation_text_reader is None:
+            return img, 0
+
+        pred_rot: Optional[Literal[0, 90, 180, 270]] = None
+        pred_conf: float = 0.0
+        classifier_failed = False
+        classifier_error = ""
+
+        if orientation_classifier is not None:
+            try:
+                raw_rot, raw_conf = orientation_classifier(img)
+                if isinstance(raw_rot, bool) or isinstance(raw_conf, bool):
+                    raise ValueError(
+                        f"Predição booleana inválida do classificador de orientação: rot={raw_rot!r}, conf={raw_conf!r}"
+                    )
+                rot_int = int(raw_rot)
+                conf_float = float(raw_conf)
+                if rot_int not in _VALID_ROTATIONS or not np.isfinite(conf_float):
+                    raise ValueError(
+                        f"Predição inválida do classificador de orientação: rot={raw_rot!r}, conf={raw_conf!r}"
+                    )
+                pred_rot = rot_int  # type: ignore[assignment]
+                pred_conf = max(0.0, min(1.0, conf_float))
+            except Exception as exc:
+                classifier_failed = True
+                classifier_error = str(exc)
+
+            if not classifier_failed and pred_rot is not None and pred_conf >= self.orientation_confidence_threshold:
+                return self._rotate_image(img, pred_rot), pred_rot
+
+        if orientation_text_reader is not None:
+            best_rot: Literal[0, 90, 180, 270] = 0
+            best_score = 0.0
+            tie_priority: dict[int, int] = {0: 0}
+            if pred_rot is not None and pred_rot != 0:
+                tie_priority[pred_rot] = 1
+            for rot in (0, 90, 180, 270):
+                tie_priority.setdefault(rot, 2 + rot)
+
+            for rot in (0, 90, 180, 270):
+                cand = self._rotate_image(img, rot)
+                cand_score = self._score_orientation_candidate(cand, orientation_text_reader)
+                if rot != 0:
+                    del cand
+                if cand_score > best_score + 1e-6 or (
+                    cand_score > 0.0
+                    and abs(cand_score - best_score) <= 1e-6
+                    and tie_priority[rot] < tie_priority[best_rot]
+                ):
+                    best_score = cand_score
+                    best_rot = rot  # type: ignore[assignment]
+
+            if best_score > 0.0:
+                if classifier_failed and alerts_out is not None:
+                    alerts_out.append(
+                        Alert(
+                            rule_id="orientation_classifier_fallback",
+                            severity="warning",
+                            source="vision",
+                            message=(
+                                "Classificador ONNX de orientação falhou; orientação "
+                                f"{best_rot}° resolvida por fallback OCR local ({classifier_error})."
+                            ),
+                        )
+                    )
+                return self._rotate_image(img, best_rot), best_rot
+
+        fallback_rot: Literal[0, 90, 180, 270] = (
+            pred_rot if (not classifier_failed and pred_rot is not None) else 0
+        )
+        if alerts_out is not None:
+            reason = (
+                f"erro no classificador ONNX ({classifier_error})"
+                if classifier_failed
+                else (
+                    f"confiança {pred_conf:.2f} < limiar "
+                    f"{self.orientation_confidence_threshold:.2f} sem confirmação pela âncora"
+                )
+            )
+            alerts_out.append(
+                Alert(
+                    rule_id="orientation_low_confidence",
+                    severity="warning",
+                    source="vision",
+                    message=(
+                        f"Auto-orientação com baixa confiança ({reason}); "
+                        f"aplicada rotação {fallback_rot}°."
+                    ),
+                )
+            )
+        return self._rotate_image(img, fallback_rot), fallback_rot
 
     @staticmethod
     def _build_valid_intervals(
@@ -1573,13 +1796,24 @@ class VisionGridProcessor:
         col0_text_reader: Optional[Callable[[GridCellCrop], str]] = None,
         cell_text_reader: Optional[Callable[[GridCellCrop], str]] = None,
         peripheral_text_reader: Optional[Callable[[np.ndarray], Tuple[str, float]]] = None,
+        orientation_classifier: Optional[Callable[[np.ndarray], Tuple[int, float]]] = None,
+        orientation_text_reader: Optional[Callable[[np.ndarray], List[Tuple[str, float]]]] = None,
         encode_crops_b64: bool = True,
     ) -> VisionResult:
-        """Executa normalização, deskew/perspectiva, detecção de múltiplas tabelas, recorte seguro, segmentação e `column_map`."""
+        """Executa normalização, auto-orientação, deskew/perspectiva, detecção de múltiplas tabelas, recorte seguro, segmentação e `column_map`."""
         img, rotation_applied, scale_factor = self.normalize_image(
             image_bytes, force_rotate_deg=force_rotate_deg
         )
         alerts: list[Alert] = []
+        if force_rotate_deg == 0 and (
+            orientation_classifier is not None or orientation_text_reader is not None
+        ):
+            img, rotation_applied = self.detect_and_correct_orientation(
+                img,
+                orientation_classifier=orientation_classifier,
+                orientation_text_reader=orientation_text_reader,
+                alerts_out=alerts,
+            )
         img, deskew_angle_deg, perspective_applied = self.deskew_image(img, alerts_out=alerts)
         h, w = img.shape[:2]
         jpeg_bytes = self.encode_jpeg_bytes(img)

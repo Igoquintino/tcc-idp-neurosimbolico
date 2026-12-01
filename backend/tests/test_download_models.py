@@ -382,15 +382,42 @@ def test_real_repository_manifest_valid_and_pinned() -> None:
 
     manifest = load_manifest(real_manifest_path)
     assert manifest["runtime"].startswith("rapidocr-onnxruntime==")
-    assert set(manifest["models"].keys()) == {"det", "cls", "rec"}
+    assert set(manifest["models"].keys()) == {"det", "cls", "rec", "doc_ori"}
 
-    for role in ("det", "cls", "rec"):
+    for role in ("det", "cls", "rec", "doc_ori"):
         entry = manifest["models"][role]
         assert entry["role"] == role
         assert entry["filename"].endswith(".onnx")
         assert entry["url"].startswith("https://")
         assert len(entry["sha256"]) == 64
         assert entry.get("size_bytes", 0) > 0
+
+
+def test_load_manifest_accepts_doc_ori_and_rejects_invalid_doc_ori(tmp_path: Path) -> None:
+    """load_manifest aceita role opcional doc_ori (.onnx) e rejeita extensão/caminho inválidos."""
+    payload = _build_valid_manifest_payload()
+    doc_ori_bytes = b"onnx-doc-ori-header-" + (b"O" * 4096)
+    payload["models"]["doc_ori"] = {
+        "role": "doc_ori",
+        "filename": "doc_ori.onnx",
+        "url": "https://example.org/models/doc_ori.onnx",
+        "sha256": _sha256_bytes(doc_ori_bytes),
+        "size_bytes": len(doc_ori_bytes),
+    }
+    valid_path = _write_manifest(tmp_path / "manifest_doc_ori.json", payload)
+    loaded = load_manifest(valid_path)
+    assert "doc_ori" in loaded["models"]
+    assert loaded["models"]["doc_ori"]["filename"] == "doc_ori.onnx"
+
+    bad_ext = json.loads(json.dumps(payload))
+    bad_ext["models"]["doc_ori"]["filename"] = "doc_ori.bin"
+    with pytest.raises(ManifestError):
+        load_manifest(_write_manifest(tmp_path / "bad_ext.json", bad_ext))
+
+    bad_path = json.loads(json.dumps(payload))
+    bad_path["models"]["doc_ori"]["filename"] = "../doc_ori.onnx"
+    with pytest.raises(ManifestError):
+        load_manifest(_write_manifest(tmp_path / "bad_path.json", bad_path))
 
 
 def test_no_secrets_or_dotenv_access_in_download_script_or_manifest() -> None:

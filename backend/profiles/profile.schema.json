@@ -178,6 +178,14 @@
               "type": "number",
               "minimum": 0.001,
               "maximum": 1.0
+            },
+            "auto_orientation_enabled": {
+              "type": "boolean"
+            },
+            "orientation_confidence_threshold": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0
             }
           }
         }

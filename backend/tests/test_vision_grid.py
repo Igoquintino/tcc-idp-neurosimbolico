@@ -1598,6 +1598,230 @@ def test_outside_grid_ink_threshold_from_profile_inv04_t2_2() -> None:
     )
 
 
+def test_auto_orientation_uses_onnx_classifier_high_confidence_and_respects_force_rotate_t2_4() -> None:
+    """T2.4: classificador ONNX com confiança >= limiar aplica rotação sem fallback; force_rotate_deg prevalece."""
+    img_upright = _make_synthetic_grid_image(
+        [80, 260, 440, 620],
+        [100, 180, 260, 340],
+        width=700,
+        height=500,
+        filled_cells=[(0, 0), (1, 0)],
+    )
+    img_180 = cv2.rotate(img_upright, cv2.ROTATE_180)
+    encoded_180 = _encode_image(img_180, ".png")
+
+    proc = VisionGridProcessor(_load_default_profile())
+    clf_calls = 0
+    fallback_calls = 0
+
+    def fake_classifier(_img: np.ndarray) -> tuple[int, float]:
+        nonlocal clf_calls
+        clf_calls += 1
+        return (180, 0.94)
+
+    def fake_text_reader(_crop: np.ndarray) -> list[tuple[str, float]]:
+        nonlocal fallback_calls
+        fallback_calls += 1
+        return [("GAIOLA", 0.95)]
+
+    res_auto = proc.process(
+        encoded_180,
+        orientation_classifier=fake_classifier,
+        orientation_text_reader=fake_text_reader,
+        encode_crops_b64=False,
+    )
+    assert res_auto.rotation_applied == 180
+    assert clf_calls == 1
+    assert fallback_calls == 0
+    assert not any(
+        a.rule_id in {"orientation_low_confidence", "orientation_classifier_fallback"}
+        for a in res_auto.alerts
+    )
+
+    # force_rotate_deg != 0 tem precedência sobre auto-orientação
+    clf_calls = 0
+    res_manual = proc.process(
+        encoded_180,
+        force_rotate_deg=90,
+        orientation_classifier=fake_classifier,
+        encode_crops_b64=False,
+    )
+    assert res_manual.rotation_applied == 90
+    assert clf_calls == 0
+
+    # auto_orientation_enabled=False desativa o classificador via perfil (INV-04)
+    disabled_profile = _load_default_profile()
+    disabled_profile["layout"]["vision"]["auto_orientation_enabled"] = False
+    proc_disabled = VisionGridProcessor(disabled_profile)
+    clf_calls = 0
+    res_disabled = proc_disabled.process(
+        encoded_180,
+        orientation_classifier=fake_classifier,
+        encode_crops_b64=False,
+    )
+    assert res_disabled.rotation_applied == 0
+    assert clf_calls == 0
+
+
+def test_auto_orientation_fallback_scans_4_rotations_schema_driven_and_emits_alerts_t2_4() -> None:
+    """T2.4 / INV-03 / INV-04 / INV-10: fallback 0/90/180/270 usa âncora do perfil (PARCELA) e emite alertas."""
+    profile = _make_custom_domain_profile()
+    proc = VisionGridProcessor(profile)
+
+    # Desenha grade com marcador assimétrico no quadrante superior esquerdo (x < 180, y < 180)
+    img_upright = _make_synthetic_grid_image(
+        [80, 260, 440],
+        [90, 170, 250, 330],
+        width=520,
+        height=420,
+        filled_cells=[(0, 0), (1, 0)],
+    )
+    # Marca escura exclusiva no canto superior esquerdo (identifica orientação correta no reader mock)
+    cv2.rectangle(img_upright, (10, 10), (55, 55), (0, 0, 0), -1)
+    img_180 = cv2.rotate(img_upright, cv2.ROTATE_180)
+    encoded_180 = _encode_image(img_180, ".png")
+
+    def marker_aware_reader(crop: np.ndarray) -> list[tuple[str, float]]:
+        # Só reconhece a âncora "PARCELA" quando o marcador escuro está no canto superior esquerdo do crop
+        if crop.shape[0] >= 55 and crop.shape[1] >= 55 and float(np.mean(crop[10:55, 10:55])) < 40.0:
+            return [("PARCELA", 0.96), ("PESO", 0.93)]
+        return []
+
+    # 1. Classificador com baixa confiança -> fallback encontra "PARCELA" em 180°
+    res_low = proc.process(
+        encoded_180,
+        orientation_classifier=lambda _img: (0, 0.25),
+        orientation_text_reader=marker_aware_reader,
+        encode_crops_b64=False,
+    )
+    assert res_low.rotation_applied == 180
+
+    # 2. Classificador lança exceção -> fallback resolve 180° + emite alerta orientation_classifier_fallback
+    def broken_classifier(_img: np.ndarray) -> tuple[int, float]:
+        raise RuntimeError("Falha simulada no modelo ONNX")
+
+    res_err = proc.process(
+        encoded_180,
+        orientation_classifier=broken_classifier,
+        orientation_text_reader=marker_aware_reader,
+        encode_crops_b64=False,
+    )
+    assert res_err.rotation_applied == 180
+    fb_alerts = [a for a in res_err.alerts if a.rule_id == "orientation_classifier_fallback"]
+    assert len(fb_alerts) == 1
+    assert fb_alerts[0].source == "vision"
+    assert fb_alerts[0].severity == "warning"
+
+    # 3. Baixa confiança + fallback sem match -> preserva sugestão (0°) e emite orientation_low_confidence
+    res_ambig = proc.process(
+        encoded_180,
+        orientation_classifier=lambda _img: (0, 0.30),
+        orientation_text_reader=lambda _crop: [],
+        encode_crops_b64=False,
+    )
+    assert res_ambig.rotation_applied == 0
+    low_alerts = [a for a in res_ambig.alerts if a.rule_id == "orientation_low_confidence"]
+    assert len(low_alerts) == 1
+    assert low_alerts[0].source == "vision"
+    assert low_alerts[0].severity == "warning"
+
+
+def test_auto_orientation_real_sheet_rotated_180_and_all_4_angles_t2_4() -> None:
+    """T2.4: ficha real girada a 180°/90°/270° é corrigida via ONNX real e também via fallback OCR local."""
+    from app.pipeline.doc_orientation_onnx import DocOrientationClassifier
+    from app.pipeline.ocr_onnx import get_ocr_engine
+
+    model_file = BACKEND_DIR / "models" / "PP-LCNet_x1_0_doc_ori.onnx"
+    if not model_file.is_file() or not OUTRA_FICHA_PATH.is_file():
+        pytest.skip("Modelo PP-LCNet_x1_0_doc_ori.onnx ou Outra_ficha_de_controle_semanal.jpeg ausente.")
+
+    clf = DocOrientationClassifier(models_dir=BACKEND_DIR / "models")
+    proc = VisionGridProcessor(_load_default_profile())
+
+    img0 = cv2.imread(str(OUTRA_FICHA_PATH))
+    assert img0 is not None
+
+    for rot_flag, expected_applied in (
+        (cv2.ROTATE_180, 180),
+        (cv2.ROTATE_90_CLOCKWISE, 270),
+        (cv2.ROTATE_90_COUNTERCLOCKWISE, 90),
+    ):
+        rotated = cv2.rotate(img0, rot_flag)
+        res = proc.process(
+            _encode_image(rotated, ".jpg"),
+            orientation_classifier=clf,
+            encode_crops_b64=False,
+        )
+        assert res.rotation_applied == expected_applied
+        assert res.image_height > res.image_width
+        assert len(res.tables) == 3
+
+    # Fallback real com OCR local (use_cls=False para não mascarar rotação 180°) quando o classificador retorna baixa confiança
+    ocr = get_ocr_engine(models_dir=BACKEND_DIR / "models")
+    rotated_180_bytes = _encode_image(cv2.rotate(img0, cv2.ROTATE_180), ".jpg")
+    res_fb = proc.process(
+        rotated_180_bytes,
+        orientation_classifier=lambda _img: (0, 0.20),
+        orientation_text_reader=lambda crop: ocr.read_lines(crop, use_cls=False),
+        encode_crops_b64=False,
+    )
+    assert res_fb.rotation_applied == 180
+    assert res_fb.image_height > res_fb.image_width
+    assert len(res_fb.tables) == 3
+
+
+def test_auto_orientation_plus_ocr_memory_budget_under_512mb_t2_4() -> None:
+    """INV-08: DocOrientationClassifier + OcrOnnxEngine + VisionGridProcessor juntos ficam < 512 MB RAM."""
+    model_file = BACKEND_DIR / "models" / "PP-LCNet_x1_0_doc_ori.onnx"
+    if not model_file.is_file() or not OUTRA_FICHA_PATH.is_file():
+        pytest.skip("Modelo PP-LCNet_x1_0_doc_ori.onnx ou Outra_ficha_de_controle_semanal.jpeg ausente.")
+
+    worker_code = """
+import json, resource, sys
+from pathlib import Path
+import cv2
+sys.path.insert(0, str(Path('backend').resolve()))
+from app.pipeline.doc_orientation_onnx import get_doc_orientation_classifier
+from app.pipeline.ocr_onnx import get_ocr_engine
+from app.pipeline.vision_grid import VisionGridProcessor
+
+profile = json.loads(Path('backend/profiles/zootecnia_controle_semanal.json').read_text(encoding='utf-8'))
+img0 = cv2.imread('backend/docs/image/Outra_ficha_de_controle_semanal.jpeg')
+ok, buf = cv2.imencode('.jpg', cv2.rotate(img0, cv2.ROTATE_180))
+assert ok
+clf = get_doc_orientation_classifier(models_dir=Path('backend/models'))
+ocr = get_ocr_engine(models_dir=Path('backend/models'))
+proc = VisionGridProcessor(profile)
+res = proc.process(
+    buf.tobytes(),
+    orientation_classifier=clf,
+    orientation_text_reader=ocr.read_lines,
+    encode_crops_b64=False,
+)
+rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+print(json.dumps({'rotation_applied': res.rotation_applied, 'tables': len(res.tables), 'rss_mb': round(rss_mb, 2)}))
+"""
+    launcher = (
+        "import os, subprocess, sys; "
+        "env = dict(os.environ, OMP_NUM_THREADS='1', MOCK_EXTERNAL_APIS='true'); "
+        "p = subprocess.run([sys.executable, '-c', sys.argv[1]], env=env, capture_output=True, text=True, check=True); "
+        "print(p.stdout.strip())"
+    )
+    proc_run = subprocess.run(
+        [sys.executable, "-c", launcher, worker_code],
+        cwd=str(BACKEND_DIR.parent),
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=90,
+    )
+    payload = json.loads(proc_run.stdout.strip().splitlines()[-1])
+    assert payload["rotation_applied"] == 180
+    assert payload["tables"] == 3
+    assert payload["rss_mb"] < 512.0, f"Pico de RAM excedeu 512 MB: {payload['rss_mb']} MB"
+
+
+
 
 
 

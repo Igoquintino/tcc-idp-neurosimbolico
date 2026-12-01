@@ -17,8 +17,8 @@ import httpx
 
 CHUNK_SIZE = 65536
 REQUIRED_ROLES: tuple[str, ...] = ("det", "cls", "rec")
-ALLOWED_ROLES: frozenset[str] = frozenset({"det", "cls", "rec", "rec_keys"})
-ONNX_ROLES: frozenset[str] = frozenset({"det", "cls", "rec"})
+ALLOWED_ROLES: frozenset[str] = frozenset({"det", "cls", "rec", "doc_ori", "rec_keys"})
+ONNX_ROLES: frozenset[str] = frozenset({"det", "cls", "rec", "doc_ori"})
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 DEFAULT_TIMEOUT_S = 60.0
 

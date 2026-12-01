@@ -49,7 +49,9 @@
       "deskew_enabled": true,
       "deskew_min_angle_deg": 0.25,
       "deskew_max_angle_deg": 15.0,
-      "outside_grid_ink_threshold": 0.015
+      "outside_grid_ink_threshold": 0.015,
+      "auto_orientation_enabled": true,
+      "orientation_confidence_threshold": 0.70
     }
   },
   "columns": [
