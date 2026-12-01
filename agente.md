@@ -229,15 +229,15 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T1.9 ✅ | Alias `POST /processar` | N1 | — | T1.6 |
 | **F2 — Visão** |||||
 | T2.1 ✅ | Múltiplas tabelas (C5) | N3 | 🛡️ INV-03, INV-04, INV-05, INV-08, INV-10, INV-12 | — |
-| T2.2 | Alerta `ink_outside_grid` | N2 | 🛡️ INV-03, INV-10 | T2.1 |
+| T2.2 ✅ | Alerta `ink_outside_grid` | N2 | 🛡️ INV-03, INV-04, INV-08, INV-10, INV-12 | T2.1 ✅ |
 | T2.3 ✅ | Índice de coluna por `col_idx` (A3) | N2 | 🛡️ INV-03, INV-04, INV-10 | — |
-| T2.4 | Auto-orientação 0/90/180/270 (A2) | N3 | 🛡️ INV-08 | D2, T3.2 |
+| T2.4 | Auto-orientação 0/90/180/270 (A2) | N3 | 🛡️ INV-08 | D2, T3.2 ✅ |
 | T2.5 ✅ | Deskew / perspectiva sem dilatação | N3 | 🛡️ INV-03, INV-04, INV-08, INV-10, INV-12 | T2.1 ✅ |
 | T2.6 ✅ | `column_map` por Jaro-Winkler no cabeçalho (A4) | N3 | 🛡️ INV-03, INV-04, INV-10, INV-12 | T2.3 ✅, T3.2 ✅ |
 | T2.7 ✅ | Recorte sem invadir células vizinhas (M1) | N2 | 🛡️ INV-05 | — |
-| T2.8 | Margem vertical 90°/270° (M3) | N2 | 🛡️ INV-05 | T3.2 |
+| T2.8 ✅ | Margem vertical 90°/270° (M3) | N2 | 🛡️ INV-04, INV-05, INV-12 | T3.2 ✅ |
 | T2.9 ✅ | Limiares de `profile.layout.vision` (M4) | N1 | 🛡️ INV-04, INV-05, INV-08 | T1.4 |
-| T2.10 | Histograma de projeção: implementar ou documentar (M2) | N2 | — | — |
+| T2.10 ✅ | Histograma de projeção: implementar ou documentar (M2) | N2 | 🛡️ INV-12 | — |
 | T2.11 ✅ | Reduzir para ~2500 px + `VisionResult` | N2 | 🛡️ INV-08, INV-11 | — |
 | **F3 — Extração** |||||
 | T3.1 ✅ | `download_models.py` + manifest SHA-256 (`det`/`cls`/`rec` ONNX) | N2 | 🛡️ INV-07, INV-08, INV-09, INV-11 | D1 ✅ (Log #32) |
@@ -324,6 +324,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S13 | N3 | **T2.5** | 🛡️ INV-03, INV-04, INV-08, INV-10, INV-12 | S12 ✅ (concluída) |
 | S14 | N3 | **T3.4** | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-07, INV-09, INV-10, INV-11, INV-12 | S13 ✅ (concluída) |
 | S15 | N3 | **T4.1** | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-06, INV-10, INV-12 | S14 ✅ (concluída) |
+| S16 | N2 | **T2.10, T2.8, T2.2** (Fase F2 Visão concluída exceto T2.4/D2) | 🛡️ INV-03, INV-04, INV-05, INV-08, INV-10, INV-12 | S15 ✅ (concluída) |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
 ### 10.4 Protocolo de sinalização de invariantes 🛡️
