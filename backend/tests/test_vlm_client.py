@@ -499,3 +499,78 @@ async def test_vlm_client_mock_mode_offline_uses_fixtures_without_network() -> N
             tally_rules={"few_shot_mosaic_path": "../../etc/passwd"},
         )
 
+
+@pytest.mark.asyncio
+async def test_vlm_client_retries_empty_http_200_and_enforces_subgroups_prompt_t3_7() -> None:
+    """T3.7 / INV-02 / INV-03 / INV-04: max_tokens=1200, exemplo de subgroups e retry em HTTP 200 vazio."""
+    attempts = 0
+    delays: list[float] = []
+    captured_payloads: list[dict[str, Any]] = []
+
+    async def fake_sleep(delay: float) -> None:
+        delays.append(delay)
+
+    def handler_empty_then_ok(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        captured_payloads.append(json.loads(request.content.decode("utf-8")))
+        if attempts == 1:
+            return httpx.Response(200, json=_chat_completion_json("   "))
+        body = json.dumps(
+            {"cells": [{"cell_id": "b1-r1-C1", "total": 4, "subgroups": [4], "legible": True}]}
+        )
+        return httpx.Response(200, json=_chat_completion_json(body))
+
+    client_ok = CloudflareVlmClient(
+        _live_settings(max_retries=3),
+        transport=httpx.MockTransport(handler_empty_then_ok),
+        sleep_fn=fake_sleep,
+    )
+    res_ok = await client_ok.extract_batch(
+        [VlmTallyInput(cell_id="b1-r1-C1", image_b64=_fake_crop_b64("1"))]
+    )
+    assert attempts == 2
+    assert delays == [1.0]
+    assert res_ok.outcomes["b1-r1-C1"].raw_value == "4"
+    assert res_ok.outcomes["b1-r1-C1"].subgroups == [4]
+    assert res_ok.outcomes["b1-r1-C1"].alerts == []
+
+    payload = captured_payloads[0]
+    assert payload["max_tokens"] == 1200
+    system_prompt = payload["messages"][0]["content"]
+    assert '"subgroups":[4,3]' in system_prompt
+    assert "sum(subgroups) == total" in system_prompt
+    for forbidden_domain in ("GAIOLA", "OVOS_INT", "OVOS_QUEB", "AVES", "ZOOTECNIA"):
+        assert forbidden_domain not in system_prompt.upper()
+
+    # Se todas as tentativas retornarem HTTP 200 com content vazio -> vlm_invalid_output sem auto-correção
+    all_empty_attempts = 0
+    all_empty_delays: list[float] = []
+
+    async def fake_sleep_2(delay: float) -> None:
+        all_empty_delays.append(delay)
+
+    def handler_always_empty(request: httpx.Request) -> httpx.Response:
+        nonlocal all_empty_attempts
+        all_empty_attempts += 1
+        return httpx.Response(200, json=_chat_completion_json(""))
+
+    client_fail = CloudflareVlmClient(
+        _live_settings(max_retries=3),
+        transport=httpx.MockTransport(handler_always_empty),
+        sleep_fn=fake_sleep_2,
+    )
+    res_fail = await client_fail.extract_batch(
+        [VlmTallyInput(cell_id="b1-r1-C1", image_b64=_fake_crop_b64("1"))]
+    )
+    assert all_empty_attempts == 3
+    assert all_empty_delays == [1.0, 2.0]
+    outcome_fail = res_fail.outcomes["b1-r1-C1"]
+    assert outcome_fail.raw_value is None
+    assert outcome_fail.total is None
+    assert outcome_fail.confidence == 0.0
+    assert any(
+        a.rule_id == "vlm_invalid_output" and a.source == "extractor"
+        for a in outcome_fail.alerts
+    )
+

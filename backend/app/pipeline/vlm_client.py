@@ -29,7 +29,10 @@ _SYSTEM_PROMPT = (
     "Você analisa recortes isolados de células de tabela contendo marcas gráficas de "
     "contagem (tally marks). Para cada célula na ordem enviada, conte os subgrupos "
     "horizontais da esquerda para a direita e some-os. Responda APENAS um objeto JSON "
-    'válido no formato {"cells":[{"cell_id":"...","total":0,"subgroups":[],"legible":true}]}. '
+    'válido no formato {"cells":[{"cell_id":"b1-r1-C1","total":7,"subgroups":[4,3],"legible":true}]}. '
+    "Para toda célula legível com total > 0, preencha 'subgroups' com o valor de cada "
+    "subgrupo contado (mesmo se houver apenas 1 subgrupo, ex.: [4]), garantindo sempre "
+    "sum(subgroups) == total; se total == 0, retorne subgroups=[]. "
     "Se uma célula estiver borrada ou ilegível, retorne total=null, subgroups=[] e legible=false. "
     "Nunca invente valores."
 )
@@ -287,13 +290,24 @@ class CloudflareVlmClient:
             "model": self._settings.CLOUDFLARE_VLM_MODEL,
             "temperature": self._settings.VLM_TEMPERATURE,
             "seed": self._settings.VLM_SEED,
-            "max_tokens": 600,
+            "max_tokens": 1200,
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": _SYSTEM_PROMPT},
                 {"role": "user", "content": user_content},
             ],
         }
+
+    @staticmethod
+    def _has_empty_choice_content(envelope: dict[str, Any]) -> bool:
+        choices = envelope.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            return False
+        message = choices[0].get("message")
+        if not isinstance(message, dict):
+            return False
+        content = message.get("content")
+        return isinstance(content, str) and not content.strip()
 
     def _evaluate_response_envelope(
         self,
@@ -411,6 +425,23 @@ class CloudflareVlmClient:
                         item.cell_id: _invalid_outcome(
                             item.cell_id,
                             "Envelope JSON inesperado na resposta HTTP 200 da VLM.",
+                        )
+                        for item in chunk
+                    }
+                if self._has_empty_choice_content(envelope):
+                    last_reason = "HTTP 200 com conteúdo vazio"
+                    logger.warning(
+                        "Resposta HTTP 200 da VLM com conteúdo vazio (tentativa %d/%d).",
+                        attempt + 1,
+                        max_attempts,
+                    )
+                    if attempt < max_attempts - 1:
+                        await self._sleep(float(2**attempt))
+                        continue
+                    return {
+                        item.cell_id: _invalid_outcome(
+                            item.cell_id,
+                            f"Resposta HTTP 200 da VLM retornou conteúdo vazio após {max_attempts} tentativa(s).",
                         )
                         for item in chunk
                     }
