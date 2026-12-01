@@ -371,6 +371,7 @@ def test_vision_thresholds_schema_validation_and_profile_01_t2_9() -> None:
         "deskew_enabled": True,
         "deskew_min_angle_deg": 0.25,
         "deskew_max_angle_deg": 15.0,
+        "outside_grid_ink_threshold": 0.015,
     }
 
     valid = _minimal_generic_profile()
@@ -386,6 +387,7 @@ def test_vision_thresholds_schema_validation_and_profile_01_t2_9() -> None:
             "deskew_enabled": False,
             "deskew_min_angle_deg": 0.5,
             "deskew_max_angle_deg": 12.0,
+            "outside_grid_ink_threshold": 0.02,
         }
     )
     validate_profile_data(valid)
@@ -407,6 +409,8 @@ def test_vision_thresholds_schema_validation_and_profile_01_t2_9() -> None:
         ("deskew_min_angle_deg", 5.5),
         ("deskew_max_angle_deg", 0.5),
         ("deskew_max_angle_deg", 35.0),
+        ("outside_grid_ink_threshold", 0.0),
+        ("outside_grid_ink_threshold", 1.1),
     ]
     for key, bad_val in invalid_vision_cases:
         bad = _minimal_generic_profile()

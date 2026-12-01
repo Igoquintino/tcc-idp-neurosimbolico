@@ -838,6 +838,7 @@ def test_all_vision_thresholds_from_profile_t2_9() -> None:
         "deskew_enabled": False,
         "deskew_min_angle_deg": 0.4,
         "deskew_max_angle_deg": 12.0,
+        "outside_grid_ink_threshold": 0.03,
     }
     proc = VisionGridProcessor(custom)
     assert proc.empty_ink_threshold == pytest.approx(0.02)
@@ -854,6 +855,7 @@ def test_all_vision_thresholds_from_profile_t2_9() -> None:
     assert proc.deskew_enabled is False
     assert proc.deskew_min_angle_deg == pytest.approx(0.4)
     assert proc.deskew_max_angle_deg == pytest.approx(12.0)
+    assert proc.outside_grid_ink_threshold == pytest.approx(0.03)
 
     # 1. cell_padding_px vindo do perfil afeta compute_inward_crop_bbox
     assert proc.compute_inward_crop_bbox((100, 100, 160, 160)) == (107, 107, 153, 153)
@@ -953,6 +955,8 @@ def test_all_vision_thresholds_from_profile_t2_9() -> None:
         ("deskew_min_angle_deg", 6.0),
         ("deskew_max_angle_deg", 0.5),
         ("deskew_max_angle_deg", 35.0),
+        ("outside_grid_ink_threshold", 0.0),
+        ("outside_grid_ink_threshold", 1.2),
         ("margin_rotation_candidates", []),
         ("margin_rotation_candidates", [45]),
     ]
@@ -1353,6 +1357,248 @@ def test_real_images_deskew_residual_angle_under_0_5_deg_t2_5() -> None:
 
     if checked == 0:
         pytest.skip("Nenhuma ficha real local encontrada em backend/docs/image/")
+
+
+# ---- 9. T2.10 — Histograma de projeção vertical P_i (Santana, 2025 / Achado M2) ----
+
+
+def test_vertical_projection_histogram_santana_2025_matches_ink_density_t2_10() -> None:
+    """T2.10 / M2: P_i = (1/H) * sum_j I_{i,j} no miolo interno e mean(P_i) == compute_ink_density."""
+    proc = VisionGridProcessor(_load_default_profile())
+
+    # 1) Célula 100x100 com traço vertical escuro em x ∈ [45..55), y ∈ [20..80)
+    # Com ink_inner_margin_ratio=0.12 -> mx=12, my=12 -> miolo inner = [12:88, 12:88] (76x76)
+    cell = np.full((100, 100, 3), 255, dtype=np.uint8)
+    cell[20:80, 45:55] = (10, 10, 10)
+
+    hist = proc.compute_vertical_projection_histogram(cell)
+    assert isinstance(hist, np.ndarray)
+    assert hist.ndim == 1
+    assert hist.dtype == np.float32
+    assert hist.shape == (76,)
+    assert float(np.min(hist)) >= 0.0 and float(np.max(hist)) <= 1.0
+
+    # Colunas brancas laterais (ex.: índice 0..20 do miolo) têm P_i == 0.0
+    assert np.all(hist[:20] == 0.0)
+    assert np.all(hist[50:] == 0.0)
+    # Colunas do traço (x_global 45..55 -> x_inner 33..43) têm P_i == (80-20)/76 ≈ 0.789
+    assert np.all(hist[33:43] >= 0.75)
+
+    # Identidade matemática com compute_ink_density
+    assert round(float(np.mean(hist)), 5) == proc.compute_ink_density(cell)
+
+    # 2) Célula de baixo contraste (std < ink_min_std_dev=12.0) -> histograma todo zeros
+    low_contrast = np.full((100, 100, 3), 250, dtype=np.uint8)
+    low_contrast[:, 50:] = 240  # std == 5.0 < 12.0
+    hist_low = proc.compute_vertical_projection_histogram(low_contrast)
+    assert hist_low.shape == (76,)
+    assert np.all(hist_low == 0.0)
+    assert proc.compute_ink_density(low_contrast) == 0.0
+
+    # 3) Célula minúscula (< min_dim) -> array vazio e densidade 0.0
+    tiny = np.full((5, 5, 3), 0, dtype=np.uint8)
+    hist_tiny = proc.compute_vertical_projection_histogram(tiny)
+    assert hist_tiny.size == 0
+    assert proc.compute_ink_density(tiny) == 0.0
+
+
+# ---- 10. T2.8 — Margem vertical com rotação 90°/270° por confiança (Achado M3 / INV-05) ----
+
+
+def test_select_best_margin_rotation_chooses_highest_confidence_between_90_and_270_t2_8() -> None:
+    """T2.8 / INV-05: escolhe entre margin_rotation_candidates pela confiança do leitor local."""
+    proc = VisionGridProcessor(_load_default_profile())  # candidates = [90, 270]
+
+    # Margem vertical 160x40 assimétrica: canto superior esquerdo tem marcador escuro (10, 10, 10)
+    left_roi = np.full((160, 40, 3), 255, dtype=np.uint8)
+    left_roi[5:25, 5:15] = (10, 10, 10)
+
+    rot_90_expected = cv2.rotate(left_roi, cv2.ROTATE_90_CLOCKWISE)
+    rot_270_expected = cv2.rotate(left_roi, cv2.ROTATE_90_COUNTERCLOCKWISE)
+
+    # Caso 1: 270° tem maior confiança -> vence 270°
+    def reader_270_wins(crop: np.ndarray) -> tuple[str, float]:
+        if np.array_equal(crop, rot_270_expected):
+            return ("15/11/26", 0.94)
+        return ("??", 0.35)
+
+    chosen_img, chosen_deg, chosen_text, chosen_conf = proc.select_best_margin_rotation(
+        left_roi, reader_270_wins
+    )
+    assert chosen_deg == 270
+    assert chosen_text == "15/11/26"
+    assert chosen_conf == pytest.approx(0.94)
+    assert np.array_equal(chosen_img, rot_270_expected)
+
+    # Caso 2: 90° tem maior confiança -> vence 90°
+    def reader_90_wins(crop: np.ndarray) -> tuple[str, float]:
+        if np.array_equal(crop, rot_90_expected):
+            return ("16/11/26", 0.91)
+        return ("##", 0.42)
+
+    chosen_img_90, chosen_deg_90, chosen_text_90, chosen_conf_90 = proc.select_best_margin_rotation(
+        left_roi, reader_90_wins
+    )
+    assert chosen_deg_90 == 90
+    assert chosen_text_90 == "16/11/26"
+    assert chosen_conf_90 == pytest.approx(0.91)
+    assert np.array_equal(chosen_img_90, rot_90_expected)
+
+    # Caso 3: sem leitor ou todos vazios -> fallback para margin_rotation_candidates[0] (90°)
+    fb_img, fb_deg, fb_text, fb_conf = proc.select_best_margin_rotation(left_roi, None)
+    assert fb_deg == 90
+    assert fb_text is None
+    assert fb_conf is None
+    assert np.array_equal(fb_img, rot_90_expected)
+
+    fb_empty_img, fb_empty_deg, fb_empty_text, fb_empty_conf = proc.select_best_margin_rotation(
+        left_roi, lambda _c: ("   ", 0.0)
+    )
+    assert fb_empty_deg == 90
+    assert fb_empty_text == ""
+    assert fb_empty_conf == 0.0
+    assert np.array_equal(fb_empty_img, rot_90_expected)
+
+
+def test_process_passes_peripheral_text_reader_to_left_margin_crop_t2_8() -> None:
+    """process() repassa peripheral_text_reader para left_margin_vertical e preenche PeripheralZoneCrop."""
+    proc = VisionGridProcessor(_load_default_profile())
+
+    img = _make_synthetic_grid_image(
+        [140, 260, 380, 500, 620],
+        [140, 210, 280, 350, 420],
+        width=720,
+        height=560,
+        line_thickness=3,
+        filled_cells=[(0, 0), (1, 0)],
+    )
+    # Desenha marca assimétrica na margem esquerda do bloco (x ∈ [60..110], y ∈ [160..200])
+    img[160:200, 60:110] = (15, 15, 15)
+
+    seen_shapes: list[tuple[int, int]] = []
+
+    def margin_reader(crop: np.ndarray) -> tuple[str, float]:
+        seen_shapes.append(crop.shape[:2])
+        # Em 270° (ROTATE_90_COUNTERCLOCKWISE), a marca do topo-esquerdo vai para a base-esquerda
+        h_c, w_c = crop.shape[:2]
+        bottom_left_dark = int(np.count_nonzero(crop[h_c // 2 :, : w_c // 3] < 50))
+        if bottom_left_dark > 50:
+            return ("17/11/26", 0.96)
+        return ("92/11/LI", 0.28)
+
+    res = proc.process(
+        _encode_image(img, ".png"),
+        col0_text_reader=lambda c: "GAIOLA" if c.row_idx == 0 else "1",
+        peripheral_text_reader=margin_reader,
+        encode_crops_b64=False,
+    )
+    assert len(res.blocks) == 1
+    assert len(seen_shapes) == 2  # testou 90° e 270°
+    margin_crop = next(
+        pc for pc in res.blocks[0].peripheral_crops if pc.zone_name == "left_margin_vertical"
+    )
+    assert margin_crop.rotated_degrees == 270
+    assert margin_crop.ocr_text == "17/11/26"
+    assert margin_crop.ocr_confidence == pytest.approx(0.96)
+
+
+# ---- 11. T2.2 — Alerta ink_outside_grid fora da grade e zonas periféricas (C5 / INV-03 / INV-10) ----
+
+
+def _draw_handwritten_strokes_region(
+    img: np.ndarray,
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    *,
+    step_y: int = 16,
+) -> None:
+    """Desenha linhas manuscritas densas em uma região (simulando anotação/bloco fora da grade)."""
+    for y in range(y1, y2, step_y):
+        cv2.line(img, (x1, y), (x2, y + 3), (15, 15, 15), 3)
+    for x in range(x1, x2, 28):
+        cv2.line(img, (x, y1), (x + 6, min(y2, y1 + 35)), (15, 15, 15), 2)
+
+
+def test_detect_ink_outside_grid_emits_vision_alert_when_ink_outside_table_t2_2() -> None:
+    """INV-03 / INV-10: tinta relevante fora de qualquer grade e periferia emite ink_outside_grid."""
+    proc = VisionGridProcessor(_load_default_profile())
+
+    clean = _make_synthetic_grid_image(
+        [120, 260, 400, 540, 680],
+        [140, 220, 300, 380, 460],
+        width=800,
+        height=900,
+        line_thickness=3,
+        filled_cells=[(0, 0), (1, 0), (2, 1)],
+    )
+    res_clean = proc.process(_encode_image(clean, ".png"), encode_crops_b64=False)
+    assert not any(a.rule_id == "ink_outside_grid" for a in res_clean.alerts)
+
+    # Adiciona anotações manuscritas abaixo da grade (y ∈ [560..780], x ∈ [150..650])
+    dirty = clean.copy()
+    _draw_handwritten_strokes_region(dirty, 150, 560, 650, 780)
+    res_dirty = proc.process(_encode_image(dirty, ".png"), encode_crops_b64=False)
+    outside_alerts = [a for a in res_dirty.alerts if a.rule_id == "ink_outside_grid"]
+    assert len(outside_alerts) == 1
+    assert outside_alerts[0].source == "vision"
+    assert outside_alerts[0].severity == "warning"
+
+
+def test_detect_ink_outside_grid_ignores_peripheral_zones_t2_2() -> None:
+    """T2.2: tinta no título superior, top_header e margem esquerda NÃO dispara ink_outside_grid."""
+    proc = VisionGridProcessor(_load_default_profile())
+
+    img = _make_synthetic_grid_image(
+        [140, 280, 420, 560, 680],
+        [160, 240, 320, 400, 480],
+        width=800,
+        height=900,
+        line_thickness=3,
+        filled_cells=[(0, 0), (1, 0)],
+    )
+    # Tinta pesada apenas no document_title_area (y < 140) e na left_margin_vertical (x ∈ [50..125])
+    _draw_handwritten_strokes_region(img, 80, 40, 700, 120, step_y=14)
+    _draw_handwritten_strokes_region(img, 55, 180, 125, 450, step_y=14)
+
+    res = proc.process(
+        _encode_image(img, ".png"),
+        col0_text_reader=lambda c: "GAIOLA" if c.row_idx == 0 else "1",
+        encode_crops_b64=False,
+    )
+    assert not any(a.rule_id == "ink_outside_grid" for a in res.alerts)
+
+
+def test_outside_grid_ink_threshold_from_profile_inv04_t2_2() -> None:
+    """INV-04: outside_grid_ink_threshold vindo de profile.layout.vision controla o disparo."""
+    img = _make_synthetic_grid_image(
+        [120, 260, 400, 540, 680],
+        [140, 220, 300, 380, 460],
+        width=800,
+        height=900,
+        line_thickness=3,
+        filled_cells=[(0, 0), (1, 0)],
+    )
+    # Pequena anotação fora da grade (~1% da área externa)
+    _draw_handwritten_strokes_region(img, 200, 600, 440, 660, step_y=18)
+    encoded = _encode_image(img, ".png")
+
+    high_prof = _load_default_profile()
+    high_prof["layout"]["vision"]["outside_grid_ink_threshold"] = 0.20
+    res_high = VisionGridProcessor(high_prof).process(encoded, encode_crops_b64=False)
+    assert not any(a.rule_id == "ink_outside_grid" for a in res_high.alerts)
+
+    low_prof = _load_default_profile()
+    low_prof["layout"]["vision"]["outside_grid_ink_threshold"] = 0.002
+    res_low = VisionGridProcessor(low_prof).process(encoded, encode_crops_b64=False)
+    assert any(
+        a.rule_id == "ink_outside_grid" and a.source == "vision"
+        for a in res_low.alerts
+    )
+
+
+
 
 
 

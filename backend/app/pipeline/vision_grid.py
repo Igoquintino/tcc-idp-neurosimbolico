@@ -68,6 +68,7 @@ class VisionGridProcessor:
         deskew_enabled: bool = True,
         deskew_min_angle_deg: float = 0.25,
         deskew_max_angle_deg: float = 15.0,
+        outside_grid_ink_threshold: float = 0.015,
         margin_rotation_candidates: Optional[List[int] | Tuple[int, ...]] = None,
     ):
         if cell_padding_px < 0:
@@ -199,6 +200,16 @@ class VisionGridProcessor:
             raise ValueError(
                 "deskew_min_angle_deg deve ser estritamente menor que deskew_max_angle_deg (INV-04)."
             )
+        self.outside_grid_ink_threshold: float = float(
+            _coerce_bounded_number(
+                vision_cfg.get("outside_grid_ink_threshold", outside_grid_ink_threshold),
+                name="outside_grid_ink_threshold",
+                as_int=False,
+                min_val=0.0,
+                max_val=1.0,
+                min_inclusive=False,
+            )
+        )
 
         default_candidates = (
             [90, 270] if margin_rotation_candidates is None else list(margin_rotation_candidates)
@@ -1038,31 +1049,39 @@ class VisionGridProcessor:
         structures = self._detect_table_structures(img)
         return structures[0]
 
-    def compute_ink_density(self, cell_roi: np.ndarray) -> float:
+    def compute_vertical_projection_histogram(self, cell_roi: np.ndarray) -> np.ndarray:
         """
-        Calcula a proporção de tinta manuscrita no miolo da célula,
-        descontando `ink_inner_margin_ratio` das margens para ignorar as linhas impressas da grade.
+        Calcula o Histograma de Projeção Vertical normalizado no miolo da célula
+        (Santana, 2025): P_i = (1 / H) * sum_{j=1}^{H} I_{i,j} para cada coluna i,
+        após descontar `ink_inner_margin_ratio` e aplicar binarização de Otsu (T2.10).
         """
         ch, cw = cell_roi.shape[:2]
         min_dim = min(12, self.min_cell_px)
         if ch < min_dim or cw < min_dim:
-            return 0.0
+            return np.array([], dtype=np.float32)
 
         mx = int(cw * self.ink_inner_margin_ratio)
         my = int(ch * self.ink_inner_margin_ratio)
         inner = cell_roi[my : ch - my, mx : cw - mx]
         if inner.size == 0:
-            return 0.0
+            return np.array([], dtype=np.float32)
 
         gray = cv2.cvtColor(inner, cv2.COLOR_BGR2GRAY)
-        # Otsu local no miolo limpo
-        _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-        # Ignora ruídos leves de fundo (contraste mínimo)
         if np.std(gray) < self.ink_min_std_dev:
-            return 0.0
+            return np.zeros(inner.shape[1], dtype=np.float32)
 
-        ink_pixels = int(np.count_nonzero(binary))
-        return round(ink_pixels / float(binary.size), 5)
+        _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        return np.mean(binary > 0, axis=0, dtype=np.float32)
+
+    def compute_ink_density(self, cell_roi: np.ndarray) -> float:
+        """
+        Calcula a proporção de tinta manuscrita no miolo da célula a partir da média
+        do Histograma de Projeção Vertical P_i (Santana, 2025).
+        """
+        hist = self.compute_vertical_projection_histogram(cell_roi)
+        if hist.size == 0:
+            return 0.0
+        return round(float(np.mean(hist)), 5)
 
     def extract_grid_rows(
         self,
@@ -1109,17 +1128,67 @@ class VisionGridProcessor:
 
         return rows
 
+    def select_best_margin_rotation(
+        self,
+        left_roi: np.ndarray,
+        text_reader: Optional[Callable[[np.ndarray], Tuple[str, float]]] = None,
+    ) -> Tuple[np.ndarray, Literal[0, 90, 180, 270], Optional[str], Optional[float]]:
+        """
+        Testa os ângulos de `margin_rotation_candidates` (ex.: [90, 270]) na margem
+        vertical usando leitor local injetado e escolhe o candidato de maior confiança (T2.8 / INV-05).
+        """
+        primary_deg: Literal[0, 90, 180, 270] = self.margin_rotation_candidates[0]  # type: ignore[assignment]
+        primary_flag = _CV2_ROTATE_FLAGS.get(primary_deg)
+        primary_img = (
+            cv2.rotate(left_roi, primary_flag) if primary_flag is not None else left_roi.copy()
+        )
+        if text_reader is None:
+            return primary_img, primary_deg, None, None
+
+        best_img: np.ndarray = primary_img
+        best_deg: Literal[0, 90, 180, 270] = primary_deg
+        best_text: str = ""
+        best_conf: float = 0.0
+        best_key: tuple[int, float] = (-1, -1.0)
+
+        for idx, cand_deg in enumerate(self.margin_rotation_candidates):
+            deg_lit: Literal[0, 90, 180, 270] = cand_deg  # type: ignore[assignment]
+            if idx == 0:
+                cand_img = primary_img
+            else:
+                rot_flag = _CV2_ROTATE_FLAGS.get(deg_lit)
+                cand_img = (
+                    cv2.rotate(left_roi, rot_flag) if rot_flag is not None else left_roi.copy()
+                )
+            raw_text, raw_score = text_reader(cand_img)
+            text = str(raw_text or "").strip()
+            score_f = float(raw_score) if raw_score is not None else 0.0
+            if not np.isfinite(score_f):
+                score_f = 0.0
+            conf = float(np.clip(score_f, 0.0, 1.0))
+            key = (1 if text else 0, conf)
+            if key > best_key:
+                best_key = key
+                best_img = cand_img
+                best_deg = deg_lit
+                best_text = text
+                best_conf = conf if text else 0.0
+
+        return best_img, best_deg, best_text, round(best_conf, 6)
+
     def extract_peripheral_crops(
         self,
         img: np.ndarray,
         table_bbox: Tuple[int, int, int, int],
         block_y_range: Tuple[int, int],
         prev_block_bottom_y: int,
+        *,
+        peripheral_text_reader: Optional[Callable[[np.ndarray], Tuple[str, float]]] = None,
     ) -> List[PeripheralZoneCrop]:
         """
         Recorta zonas periféricas configuradas no Perfil JSON:
-        - top_header: faixa logo acima da âncora GAIOLA do bloco
-        - left_margin_vertical: margem esquerda externa rotacionada 90° horário
+        - top_header: faixa logo acima da âncora do bloco
+        - left_margin_vertical: margem esquerda externa escolhendo a rotação de maior confiança (T2.8)
         """
         h, w = img.shape[:2]
         tx1, _, _, _ = table_bbox
@@ -1146,18 +1215,17 @@ class VisionGridProcessor:
             margin_y1 = max(0, by1 - 15)
             margin_y2 = min(h, by2 + 15)
             left_roi = img[margin_y1:margin_y2, margin_x1:tx1]
-            # Rotaciona usando o candidato primário de profile.layout.vision (T2.8 testa todos)
-            primary_rot: Literal[0, 90, 180, 270] = self.margin_rotation_candidates[0]  # type: ignore[assignment]
-            rot_flag = _CV2_ROTATE_FLAGS.get(primary_rot)
-            left_roi_horizontal = (
-                cv2.rotate(left_roi, rot_flag) if rot_flag is not None else left_roi.copy()
+            left_roi_horizontal, chosen_rot, ocr_text, ocr_conf = (
+                self.select_best_margin_rotation(left_roi, peripheral_text_reader)
             )
             crops.append(
                 PeripheralZoneCrop(
                     zone_name="left_margin_vertical",
                     bbox=(margin_x1, margin_y1, tx1, margin_y2),
-                    rotated_degrees=primary_rot,
+                    rotated_degrees=chosen_rot,
                     image_b64=self.encode_image_b64(left_roi_horizontal),
+                    ocr_text=ocr_text,
+                    ocr_confidence=ocr_conf,
                 )
             )
 
@@ -1179,6 +1247,109 @@ class VisionGridProcessor:
             image_b64=self.encode_image_b64(img[0:title_y2, 0:w]),
         )
 
+    def detect_ink_outside_grid(
+        self,
+        img: np.ndarray,
+        tables: List[DetectedTable],
+        peripheral_crops: Optional[List[PeripheralZoneCrop]] = None,
+        *,
+        title_crop: Optional[PeripheralZoneCrop] = None,
+        alerts_out: Optional[List[Alert]] = None,
+    ) -> float:
+        """
+        Mede tinta manuscrita relevante fora de todas as grades detectadas e fora das
+        zonas periféricas (`title_crop`, `top_header`, `left_margin_vertical`), emitindo
+        `Alert(rule_id="ink_outside_grid", source="vision")` quando >= `outside_grid_ink_threshold`
+        (T2.2 / INV-03 / INV-10). Opera apenas em máscara auxiliar sem alterar `img`.
+        """
+        h, w = img.shape[:2]
+        if h <= 0 or w <= 0:
+            return 0.0
+
+        valid_area = np.ones((h, w), dtype=bool)
+        bx = int(w * 0.03)
+        by = int(h * 0.03)
+        if by > 0:
+            valid_area[:by, :] = False
+            valid_area[h - by :, :] = False
+        if bx > 0:
+            valid_area[:, :bx] = False
+            valid_area[:, w - bx :] = False
+
+        if title_crop is not None:
+            tx1, ty1, tx2, ty2 = title_crop.bbox
+            valid_area[max(0, ty1) : min(h, ty2), max(0, tx1) : min(w, tx2)] = False
+        elif tables:
+            valid_area[: max(0, min(h, tables[0].bbox[1])), :] = False
+
+        pad = self.min_cell_px
+        for table in tables:
+            x1, y1, x2, y2 = table.bbox
+            valid_area[
+                max(0, y1 - pad) : min(h, y2 + pad),
+                max(0, x1 - pad) : min(w, x2 + pad),
+            ] = False
+            # Exclui zonas periféricas padrão associadas à tabela
+            margin_x1 = max(0, x1 - int(w * 0.14))
+            valid_area[
+                max(0, y1 - 15) : min(h, y2 + 15),
+                margin_x1 : max(0, min(w, x1)),
+            ] = False
+            top_y1 = max(0, y1 - int(h * 0.08))
+            valid_area[
+                top_y1 : max(0, min(h, y1)),
+                max(0, x1) : min(w, x2),
+            ] = False
+
+        for pc in peripheral_crops or []:
+            px1, py1, px2, py2 = pc.bbox
+            valid_area[max(0, py1) : min(h, py2), max(0, px1) : min(w, px2)] = False
+
+        remaining_area = int(np.count_nonzero(valid_area))
+        if remaining_area <= 0:
+            del valid_area
+            return 0.0
+
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        ink_mask = cv2.adaptiveThreshold(
+            gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 25, 18
+        )
+        open_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
+        ink_mask = cv2.morphologyEx(ink_mask, cv2.MORPH_OPEN, open_kernel, iterations=1)
+        ink_mask[~valid_area] = 0
+
+        ink_pixels = int(np.count_nonzero(ink_mask))
+        ink_ratio = ink_pixels / float(remaining_area)
+
+        if ink_ratio >= self.outside_grid_ink_threshold:
+            cluster_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+            clustered = cv2.dilate(ink_mask, cluster_kernel, iterations=1)
+            num_labels, _, stats, _ = cv2.connectedComponentsWithStats(clustered, connectivity=8)
+            min_cluster_area = max(36, self.min_cell_px * 3)
+            relevant_clusters = sum(
+                1
+                for lbl in range(1, num_labels)
+                if int(stats[lbl, cv2.CC_STAT_AREA]) >= min_cluster_area
+            )
+            del clustered
+            if relevant_clusters > 0 and alerts_out is not None:
+                alerts_out.append(
+                    Alert(
+                        rule_id="ink_outside_grid",
+                        severity="warning",
+                        source="vision",
+                        message=(
+                            f"Tinta relevante detectada fora das grades tabulares e zonas "
+                            f"periféricas (densidade={ink_ratio:.4f} >= "
+                            f"limiar={self.outside_grid_ink_threshold:.4f}, "
+                            f"regiões={relevant_clusters})."
+                        ),
+                    )
+                )
+
+        del gray, ink_mask, valid_area
+        return round(ink_ratio, 5)
+
     def segment_logical_blocks(
         self,
         img: np.ndarray,
@@ -1190,6 +1361,7 @@ class VisionGridProcessor:
         table_index: int = 1,
         starting_block_index: int = 1,
         min_prev_block_bottom_y: int = 0,
+        peripheral_text_reader: Optional[Callable[[np.ndarray], Tuple[str, float]]] = None,
     ) -> Tuple[List[LogicalBlockCrops], Optional[PeripheralZoneCrop], List[GridRowCrops]]:
         """
         Quebra dinamicamente a matriz de linhas em sub-blocos usando a âncora
@@ -1218,7 +1390,13 @@ class VisionGridProcessor:
             if current_header_row is not None and current_data_rows:
                 by1 = current_header_row.y_range[0]
                 by2 = current_data_rows[-1].y_range[1]
-                p_crops = self.extract_peripheral_crops(img, table_bbox, (by1, by2), last_y_cursor)
+                p_crops = self.extract_peripheral_crops(
+                    img,
+                    table_bbox,
+                    (by1, by2),
+                    last_y_cursor,
+                    peripheral_text_reader=peripheral_text_reader,
+                )
                 blocks.append(
                     LogicalBlockCrops(
                         block_index=starting_block_index + len(blocks),
@@ -1394,6 +1572,7 @@ class VisionGridProcessor:
         force_rotate_deg: int = 0,
         col0_text_reader: Optional[Callable[[GridCellCrop], str]] = None,
         cell_text_reader: Optional[Callable[[GridCellCrop], str]] = None,
+        peripheral_text_reader: Optional[Callable[[np.ndarray], Tuple[str, float]]] = None,
         encode_crops_b64: bool = True,
     ) -> VisionResult:
         """Executa normalização, deskew/perspectiva, detecção de múltiplas tabelas, recorte seguro, segmentação e `column_map`."""
@@ -1433,6 +1612,7 @@ class VisionGridProcessor:
                     table_index=table.table_index,
                     starting_block_index=len(blocks) + 1,
                     min_prev_block_bottom_y=prev_table_bottom_y,
+                    peripheral_text_reader=peripheral_text_reader,
                 )
                 for block in table_blocks:
                     if block.bbox is None:
@@ -1452,6 +1632,15 @@ class VisionGridProcessor:
                 _cached_reader,
                 alerts_out=alerts,
             )
+
+        all_peripheral_crops = [pc for block in blocks for pc in block.peripheral_crops]
+        self.detect_ink_outside_grid(
+            img,
+            tables,
+            all_peripheral_crops,
+            title_crop=title_crop,
+            alerts_out=alerts,
+        )
 
         return VisionResult(
             image_width=w,

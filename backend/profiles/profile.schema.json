@@ -173,6 +173,11 @@
               "type": "number",
               "minimum": 1.0,
               "maximum": 30.0
+            },
+            "outside_grid_ink_threshold": {
+              "type": "number",
+              "minimum": 0.001,
+              "maximum": 1.0
             }
           }
         }

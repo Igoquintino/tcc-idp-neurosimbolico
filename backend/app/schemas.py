@@ -171,6 +171,8 @@ class PeripheralZoneCrop(BaseModel):
     bbox: BBox
     rotated_degrees: Literal[0, 90, 180, 270] = 0
     image_b64: Optional[str] = None
+    ocr_text: Optional[str] = None
+    ocr_confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
 
 
 class LogicalBlockCrops(BaseModel):
