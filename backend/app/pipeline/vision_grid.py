@@ -65,6 +65,9 @@ class VisionGridProcessor:
         ink_inner_margin_ratio: float = 0.12,
         ink_min_std_dev: float = 12.0,
         header_match_threshold: float = DEFAULT_HEADER_MATCH_THRESHOLD,
+        deskew_enabled: bool = True,
+        deskew_min_angle_deg: float = 0.25,
+        deskew_max_angle_deg: float = 15.0,
         margin_rotation_candidates: Optional[List[int] | Tuple[int, ...]] = None,
     ):
         if cell_padding_px < 0:
@@ -170,6 +173,32 @@ class VisionGridProcessor:
                 min_inclusive=False,
             )
         )
+        raw_deskew_enabled = vision_cfg.get("deskew_enabled", deskew_enabled)
+        if not isinstance(raw_deskew_enabled, bool):
+            raise ValueError("deskew_enabled deve ser booleano (INV-04).")
+        self.deskew_enabled: bool = raw_deskew_enabled
+        self.deskew_min_angle_deg: float = float(
+            _coerce_bounded_number(
+                vision_cfg.get("deskew_min_angle_deg", deskew_min_angle_deg),
+                name="deskew_min_angle_deg",
+                as_int=False,
+                min_val=0.0,
+                max_val=5.0,
+            )
+        )
+        self.deskew_max_angle_deg: float = float(
+            _coerce_bounded_number(
+                vision_cfg.get("deskew_max_angle_deg", deskew_max_angle_deg),
+                name="deskew_max_angle_deg",
+                as_int=False,
+                min_val=1.0,
+                max_val=30.0,
+            )
+        )
+        if self.deskew_min_angle_deg >= self.deskew_max_angle_deg:
+            raise ValueError(
+                "deskew_min_angle_deg deve ser estritamente menor que deskew_max_angle_deg (INV-04)."
+            )
 
         default_candidates = (
             [90, 270] if margin_rotation_candidates is None else list(margin_rotation_candidates)
@@ -388,33 +417,29 @@ class VisionGridProcessor:
 
         return rel_y, rel_x
 
-    def _detect_table_structures(
-        self, img: np.ndarray
-    ) -> List[Tuple[List[int], List[int], BBox]]:
+    @staticmethod
+    def _extract_grid_masks(
+        img: np.ndarray,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
-        Detecta todas as grades tabulares acima de `multi_table_min_area_ratio`,
-        ordenadas por coordenada Y crescente e com `x_lines` independentes por tabela (T2.1).
-        Opera apenas na máscara binária auxiliar sem dilatar traços da imagem original.
+        Extrai máscaras binárias auxiliares das linhas horizontais e verticais da grade.
+        A pré-dilatação anisotrópica atua EXCLUSIVAMENTE na máscara auxiliar —
+        a imagem original (`img`) nunca sofre dilatação (INV-03, Carvalho et al., 2026).
         """
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         h, w = gray.shape
-        total_area = float(max(1, h * w))
 
-        # Binarização adaptativa apenas na máscara auxiliar para lidar com sombras
         thresh = cv2.adaptiveThreshold(
             gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 25, 15
         )
 
-        # Extração morfológica de linhas horizontais e verticais com pré-dilatação leve
-        # apenas na máscara auxiliar para tolerar ~1-2° de inclinação de linhas finas impressas
         h_kernel_len = max(30, w // 18)
         v_kernel_len = max(30, h // 25)
-
-        # Em OpenCV, getStructuringElement(shape, (width, height)):
-        # - pre_h = (1, 3) => largura 1 px, altura 3 px (dilatação vertical p/ linhas horizontais inclinadas)
-        # - pre_v = (3, 1) => largura 3 px, altura 1 px (dilatação horizontal p/ linhas verticais inclinadas)
         h_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (h_kernel_len, 1))
         v_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, v_kernel_len))
+        # getStructuringElement(shape, (width, height)):
+        # - pre_h = (1, 3): tolera ~1-2° de inclinação nas linhas horizontais da máscara
+        # - pre_v = (3, 1): tolera ~1-2° de inclinação nas linhas verticais da máscara
         pre_h = cv2.getStructuringElement(cv2.MORPH_RECT, (1, 3))
         pre_v = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 1))
 
@@ -432,11 +457,456 @@ class VisionGridProcessor:
         )
         h_lines_mask = cv2.bitwise_and(hm_raw, thresh)
         v_lines_mask = cv2.bitwise_and(vm_raw, thresh)
+        del gray, thresh, hm_raw
+        return h_lines_mask, v_lines_mask, vm_raw
+
+    @staticmethod
+    def _measure_grid_segments(
+        h_mask: np.ndarray,
+        v_mask: np.ndarray,
+        w: int,
+        h: int,
+        max_deg: float,
+    ) -> Tuple[
+        List[Tuple[int, int, int, int, float, float]],
+        List[Tuple[int, int, int, int, float, float]],
+    ]:
+        """
+        Estima segmentos lineares horizontais e verticais ajustando regressão OLS em cada
+        componente conectado da máscara auxiliar (sem viés angular em linhas retas).
+        """
+        h_segs: list[tuple[int, int, int, int, float, float]] = []
+        min_h_len = max(40, w // 7)
+        num_h, labels_h, stats_h, _ = cv2.connectedComponentsWithStats(h_mask, connectivity=8)
+        for lbl in range(1, num_h):
+            x, y, bw, bh, area = (int(v) for v in stats_h[lbl])
+            if bw < min_h_len or area < min_h_len:
+                continue
+            ys_local, xs_local = np.nonzero(labels_h[y : y + bh, x : x + bw] == lbl)
+            if len(xs_local) < 20:
+                continue
+            xs = xs_local.astype(np.float64) + x
+            ys = ys_local.astype(np.float64) + y
+            xm = float(np.mean(xs))
+            ym = float(np.mean(ys))
+            dx = xs - xm
+            var_x = float(np.dot(dx, dx))
+            if var_x < 1.0:
+                continue
+            slope = float(np.dot(dx, ys - ym) / var_x)
+            ang = float(np.degrees(np.arctan(slope)))
+            if abs(ang) <= max_deg:
+                resid = np.abs((ys - ym) - slope * dx)
+                if float(np.mean(resid)) <= 4.0:
+                    x1, x2 = x, x + bw - 1
+                    y1 = round(ym + slope * (x1 - xm))
+                    y2 = round(ym + slope * (x2 - xm))
+                    h_segs.append((x1, y1, x2, y2, ang, float(np.hypot(x2 - x1, y2 - y1))))
+
+        v_segs: list[tuple[int, int, int, int, float, float]] = []
+        min_v_len = max(40, h // 12)
+        num_v, labels_v, stats_v, _ = cv2.connectedComponentsWithStats(v_mask, connectivity=8)
+        for lbl in range(1, num_v):
+            x, y, bw, bh, area = (int(v) for v in stats_v[lbl])
+            if bh < min_v_len or area < min_v_len:
+                continue
+            ys_local, xs_local = np.nonzero(labels_v[y : y + bh, x : x + bw] == lbl)
+            if len(ys_local) < 20:
+                continue
+            xs = xs_local.astype(np.float64) + x
+            ys = ys_local.astype(np.float64) + y
+            xm = float(np.mean(xs))
+            ym = float(np.mean(ys))
+            dy = ys - ym
+            var_y = float(np.dot(dy, dy))
+            if var_y < 1.0:
+                continue
+            slope = float(np.dot(dy, xs - xm) / var_y)
+            ang = float(np.degrees(np.arctan(slope)))
+            if abs(ang) <= max_deg:
+                resid = np.abs((xs - xm) - slope * dy)
+                if float(np.mean(resid)) <= 4.0:
+                    y1, y2 = y, y + bh - 1
+                    x1 = round(xm + slope * (y1 - ym))
+                    x2 = round(xm + slope * (y2 - ym))
+                    v_segs.append((x1, y1, x2, y2, ang, float(np.hypot(x2 - x1, y2 - y1))))
+
+        return h_segs, v_segs
+
+    @classmethod
+    def _robust_linear_slope(
+        cls,
+        pos: np.ndarray,
+        slopes: np.ndarray,
+        weights: np.ndarray,
+        center: float,
+        span: float,
+        min_val: float,
+        max_val: float,
+    ) -> Tuple[float, float]:
+        """
+        Ajusta `slope(pos) = a * (pos - center) + b` em 2 passagens ponderadas pelo
+        comprimento dos segmentos, capturando convergência trapezoidal real (`R² >= 0.35`
+        e variação de borda `>= 0.8°`) sem ser disparado por ruído de espessura em grades retas.
+        """
+        med = float(np.median(slopes))
+        if len(pos) < 4 or float(np.max(pos) - np.min(pos)) < span * 0.25:
+            return med, med
+
+        design = np.vstack([pos - center, np.ones(len(pos), dtype=np.float64)]).T
+        sqrt_w = np.sqrt(weights)
+        coef, _, _, _ = np.linalg.lstsq(design * sqrt_w[:, None], slopes * sqrt_w, rcond=None)
+        pred = design @ coef
+        resid_deg = np.abs(np.degrees(np.arctan(slopes) - np.arctan(pred)))
+        inliers = resid_deg <= 2.0
+        if (
+            int(np.sum(inliers)) >= 4
+            and float(np.max(pos[inliers]) - np.min(pos[inliers])) >= span * 0.25
+        ):
+            in_design = design[inliers]
+            in_slopes = slopes[inliers]
+            in_w = weights[inliers]
+            in_sw = sqrt_w[inliers]
+            coef, _, _, _ = np.linalg.lstsq(
+                in_design * in_sw[:, None],
+                in_slopes * in_sw,
+                rcond=None,
+            )
+            in_pred = in_design @ coef
+            w_mean = float(np.sum(in_w * in_slopes) / max(1e-12, float(np.sum(in_w))))
+            ss_tot = float(np.sum(in_w * (in_slopes - w_mean) ** 2))
+            ss_res = float(np.sum(in_w * (in_slopes - in_pred) ** 2))
+            r2 = (1.0 - ss_res / ss_tot) if ss_tot > 1e-12 else 0.0
+
+            slope_min = float(coef[0] * (min_val - center) + coef[1])
+            slope_max = float(coef[0] * (max_val - center) + coef[1])
+            edge_diff_deg = abs(
+                float(np.degrees(np.arctan(slope_max) - np.arctan(slope_min)))
+            )
+            if r2 >= 0.35 and edge_diff_deg >= 0.8:
+                return slope_min, slope_max
+        return med, med
+
+    @classmethod
+    def _fit_perspective_quad(
+        cls,
+        h_segs: List[Tuple[int, int, int, int, float, float]],
+        v_segs: List[Tuple[int, int, int, int, float, float]],
+    ) -> Optional[Tuple[np.ndarray, np.ndarray, float, float]]:
+        """
+        Constrói os 4 cantos [TL, TR, BR, BL] da grade pela interseção das 4 retas de
+        borda (campo linear de inclinações horizontal e vertical) e o retângulo destino
+        alinhado aos eixos no mesmo canvas.
+        """
+        if len(h_segs) < 2 and len(v_segs) < 2:
+            return None
+
+        all_segs = h_segs + v_segs
+        xs = [s[0] for s in all_segs] + [s[2] for s in all_segs]
+        ys = [s[1] for s in all_segs] + [s[3] for s in all_segs]
+        x_min, x_max = float(min(xs)), float(max(xs))
+        y_min, y_max = float(min(ys)), float(max(ys))
+        cx, cy = (x_min + x_max) / 2.0, (y_min + y_max) / 2.0
+        bw = max(100.0, x_max - x_min)
+        bh = max(100.0, y_max - y_min)
+
+        h_slope_top: Optional[float] = None
+        h_slope_bot: Optional[float] = None
+        v_slope_left: Optional[float] = None
+        v_slope_right: Optional[float] = None
+        h_med_deg: Optional[float] = None
+        v_med_deg: Optional[float] = None
+
+        if len(h_segs) >= 2:
+            h_pos = np.array([(s[1] + s[3]) / 2.0 for s in h_segs], dtype=np.float64)
+            h_slopes = np.array(
+                [(s[3] - s[1]) / float(s[2] - s[0]) for s in h_segs], dtype=np.float64
+            )
+            h_weights = np.array([s[5] for s in h_segs], dtype=np.float64)
+            h_med_deg = float(np.degrees(np.arctan(float(np.median(h_slopes)))))
+            h_slope_top, h_slope_bot = cls._robust_linear_slope(
+                h_pos, h_slopes, h_weights, cy, bh, y_min, y_max
+            )
+
+        if len(v_segs) >= 2:
+            v_pos = np.array([(s[0] + s[2]) / 2.0 for s in v_segs], dtype=np.float64)
+            v_slopes = np.array(
+                [(s[2] - s[0]) / float(s[3] - s[1]) for s in v_segs], dtype=np.float64
+            )
+            v_weights = np.array([s[5] for s in v_segs], dtype=np.float64)
+            v_med_deg = float(np.degrees(np.arctan(float(np.median(v_slopes)))))
+            v_slope_left, v_slope_right = cls._robust_linear_slope(
+                v_pos, v_slopes, v_weights, cx, bw, x_min, x_max
+            )
+
+        if h_slope_top is None and v_slope_left is not None and v_slope_right is not None:
+            rigid = -(v_slope_left + v_slope_right) / 2.0
+            h_slope_top = h_slope_bot = rigid
+        if v_slope_left is None and h_slope_top is not None and h_slope_bot is not None:
+            rigid = -(h_slope_top + h_slope_bot) / 2.0
+            v_slope_left = v_slope_right = rigid
+
+        if (
+            h_slope_top is None
+            or h_slope_bot is None
+            or v_slope_left is None
+            or v_slope_right is None
+        ):
+            return None
+
+        def _intersect(y0: float, mh: float, x0: float, mv: float) -> Optional[list[float]]:
+            det = 1.0 - mh * mv
+            if abs(det) < 1e-6:
+                return None
+            b1 = y0 - mh * cx
+            b2 = x0 - mv * cy
+            return [(b2 + mv * b1) / det, (b1 + mh * b2) / det]
+
+        tl = _intersect(y_min, h_slope_top, x_min, v_slope_left)
+        tr = _intersect(y_min, h_slope_top, x_max, v_slope_right)
+        br = _intersect(y_max, h_slope_bot, x_max, v_slope_right)
+        bl = _intersect(y_max, h_slope_bot, x_min, v_slope_left)
+        if any(pt is None for pt in (tl, tr, br, bl)):
+            return None
+
+        src_quad = np.array([tl, tr, br, bl], dtype=np.float32)
+        dst_rect = np.array(
+            [[x_min, y_min], [x_max, y_min], [x_max, y_max], [x_min, y_max]],
+            dtype=np.float32,
+        )
+
+        ang_h_top = float(np.degrees(np.arctan(h_slope_top)))
+        ang_h_bot = float(np.degrees(np.arctan(h_slope_bot)))
+        ang_v_left = float(np.degrees(np.arctan(v_slope_left)))
+        ang_v_right = float(np.degrees(np.arctan(v_slope_right)))
+
+        signed_angle_deg = (
+            h_med_deg
+            if h_med_deg is not None
+            else (-(v_med_deg or 0.0))
+        )
+        max_distortion_deg = max(
+            abs(ang_h_top),
+            abs(ang_h_bot),
+            abs(ang_v_left),
+            abs(ang_v_right),
+            abs(ang_h_top - ang_h_bot) / 2.0,
+            abs(ang_v_left - ang_v_right) / 2.0,
+        )
+        return src_quad, dst_rect, float(signed_angle_deg), float(max_distortion_deg)
+
+    @staticmethod
+    def _validate_perspective_quad(
+        src_quad: np.ndarray,
+        dst_rect: np.ndarray,
+        w: int,
+        h: int,
+    ) -> bool:
+        """Valida sanidade geométrica do quadrilátero antes de `getPerspectiveTransform` (INV-03)."""
+        if src_quad.shape != (4, 2) or dst_rect.shape != (4, 2):
+            return False
+        if not (np.all(np.isfinite(src_quad)) and np.all(np.isfinite(dst_rect))):
+            return False
+
+        # Limites razoáveis de coordenadas em relação ao canvas
+        xs = src_quad[:, 0]
+        ys = src_quad[:, 1]
+        if float(np.min(xs)) < -0.25 * w or float(np.max(xs)) > 1.25 * w:
+            return False
+        if float(np.min(ys)) < -0.25 * h or float(np.max(ys)) > 1.25 * h:
+            return False
+
+        # Convexidade do quadrilátero
+        if not cv2.isContourConvex(src_quad.astype(np.float32)):
+            return False
+
+        tl, tr, br, bl = src_quad.astype(np.float64)
+        top_len = float(np.linalg.norm(tr - tl))
+        bot_len = float(np.linalg.norm(br - bl))
+        left_len = float(np.linalg.norm(bl - tl))
+        right_len = float(np.linalg.norm(br - tr))
+        if min(top_len, bot_len, left_len, right_len) < 20.0:
+            return False
+
+        width_ratio = top_len / bot_len
+        height_ratio = left_len / right_len
+        if not (0.65 <= width_ratio <= 1.55 and 0.65 <= height_ratio <= 1.55):
+            return False
+
+        # Ângulos internos próximos de 90° (faixa segura [70°, 110°])
+        pts = [tl, tr, br, bl]
+        for idx in range(4):
+            prev_pt = pts[(idx - 1) % 4]
+            curr_pt = pts[idx]
+            next_pt = pts[(idx + 1) % 4]
+            v1 = prev_pt - curr_pt
+            v2 = next_pt - curr_pt
+            denom = float(np.linalg.norm(v1) * np.linalg.norm(v2))
+            if denom < 1e-6:
+                return False
+            cos_theta = float(np.clip(np.dot(v1, v2) / denom, -1.0, 1.0))
+            corner_deg = float(np.degrees(np.arccos(cos_theta)))
+            if not (70.0 <= corner_deg <= 110.0):
+                return False
+
+        return True
+
+    def measure_grid_skew(
+        self, img: np.ndarray
+    ) -> Tuple[Optional[float], Optional[float]]:
+        """
+        Mede o ângulo mediano (graus) das linhas horizontais e verticais da grade
+        usando exclusivamente a máscara auxiliar, sem alterar `img`.
+        """
+        h, w = img.shape[:2]
+        h_mask, v_mask, vm_raw = self._extract_grid_masks(img)
+        scan_max_deg = min(35.0, self.deskew_max_angle_deg + 10.0)
+        h_segs, v_segs = self._measure_grid_segments(h_mask, vm_raw, w, h, scan_max_deg)
+        del h_mask, v_mask, vm_raw
+
+        h_deg = (
+            float(np.median([s[4] for s in h_segs])) if h_segs else None
+        )
+        v_deg = (
+            float(np.median([s[4] for s in v_segs])) if v_segs else None
+        )
+        return h_deg, v_deg
+
+    def deskew_image(
+        self,
+        img: np.ndarray,
+        alerts_out: Optional[List[Alert]] = None,
+    ) -> Tuple[np.ndarray, float, bool]:
+        """
+        Retifica inclinação e distorção de perspectiva pelos 4 cantos da grade usando
+        `cv2.getPerspectiveTransform` + `cv2.warpPerspective`, preservando o canvas inteiro
+        (múltiplas tabelas e zonas periféricas) e sem aplicar dilatação sobre traços (INV-03).
+        """
+        if not self.deskew_enabled:
+            return img, 0.0, False
+
+        h, w = img.shape[:2]
+        h_mask, v_mask, vm_raw = self._extract_grid_masks(img)
+        scan_max_deg = min(35.0, self.deskew_max_angle_deg + 10.0)
+        h_segs, v_segs = self._measure_grid_segments(h_mask, vm_raw, w, h, scan_max_deg)
+        del h_mask, v_mask, vm_raw
+
+        if len(h_segs) < 2 and len(v_segs) < 2:
+            return img, 0.0, False
+
+        h_before = float(np.median([s[4] for s in h_segs])) if h_segs else None
+        v_before = float(np.median([s[4] for s in v_segs])) if v_segs else None
+
+        fitted = self._fit_perspective_quad(h_segs, v_segs)
+        if fitted is None:
+            return img, 0.0, False
+
+        src_quad, dst_rect, signed_angle_deg, max_distortion_deg = fitted
+
+        if max_distortion_deg < self.deskew_min_angle_deg:
+            return img, 0.0, False
+
+        if max_distortion_deg > self.deskew_max_angle_deg or not self._validate_perspective_quad(
+            src_quad, dst_rect, w, h
+        ):
+            if alerts_out is not None:
+                alerts_out.append(
+                    Alert(
+                        rule_id="deskew_skipped_unstable",
+                        severity="warning",
+                        source="vision",
+                        message=(
+                            f"Deskew/perspectiva ignorado por instabilidade geométrica "
+                            f"(distorção estimada={max_distortion_deg:.2f}°, "
+                            f"limite={self.deskew_max_angle_deg:.2f}°)."
+                        ),
+                    )
+                )
+            return img, 0.0, False
+
+        homography = cv2.getPerspectiveTransform(src_quad, dst_rect)
+        warped = cv2.warpPerspective(
+            img,
+            homography,
+            (w, h),
+            flags=cv2.INTER_CUBIC,
+            borderMode=cv2.BORDER_REPLICATE,
+        )
+
+        # Refinamento opcional composto em um único warp sobre `img` (evita dupla interpolação)
+        # quando linhas antes truncadas pela abertura vertical revelam residual >= deskew_min_angle_deg
+        h_mask2, v_mask2, vm_raw2 = self._extract_grid_masks(warped)
+        h_segs2, v_segs2 = self._measure_grid_segments(h_mask2, vm_raw2, w, h, scan_max_deg)
+        del h_mask2, v_mask2, vm_raw2
+        h_after = float(np.median([s[4] for s in h_segs2])) if h_segs2 else None
+        v_after = float(np.median([s[4] for s in v_segs2])) if v_segs2 else None
+        after_errs = [abs(v) for v in (h_after, v_after) if v is not None]
+
+        if after_errs and max(after_errs) >= self.deskew_min_angle_deg:
+            fitted2 = self._fit_perspective_quad(h_segs2, v_segs2)
+            if fitted2 is not None:
+                src2, dst2, _, dist2 = fitted2
+                if (
+                    self.deskew_min_angle_deg <= dist2 <= self.deskew_max_angle_deg
+                    and self._validate_perspective_quad(src2, dst2, w, h)
+                ):
+                    h_refine = cv2.getPerspectiveTransform(src2, dst2)
+                    h_composed = h_refine @ homography
+                    candidate = cv2.warpPerspective(
+                        img,
+                        h_composed,
+                        (w, h),
+                        flags=cv2.INTER_CUBIC,
+                        borderMode=cv2.BORDER_REPLICATE,
+                    )
+                    h_cand, v_cand = self.measure_grid_skew(candidate)
+                    cand_errs = [abs(v) for v in (h_cand, v_cand) if v is not None]
+                    if cand_errs and max(cand_errs) < max(after_errs):
+                        del warped
+                        warped = candidate
+                        h_after, v_after = h_cand, v_cand
+                        after_errs = cand_errs
+                    else:
+                        del candidate
+
+        # Guarda pós-warp (INV-03): confirma que a retificação reduziu a inclinação residual
+        before_errs = [abs(v) for v in (h_before, v_before) if v is not None]
+        if not after_errs or (
+            before_errs and max(after_errs) >= max(max(before_errs), 0.5)
+        ):
+            del warped
+            if alerts_out is not None:
+                alerts_out.append(
+                    Alert(
+                        rule_id="deskew_skipped_unstable",
+                        severity="warning",
+                        source="vision",
+                        message=(
+                            "Deskew/perspectiva descartado pela guarda pós-warp por não "
+                            "reduzir a inclinação residual da grade."
+                        ),
+                    )
+                )
+            return img, 0.0, False
+
+        return warped, round(signed_angle_deg, 3), True
+
+    def _detect_table_structures(
+        self, img: np.ndarray
+    ) -> List[Tuple[List[int], List[int], BBox]]:
+        """
+        Detecta todas as grades tabulares acima de `multi_table_min_area_ratio`,
+        ordenadas por coordenada Y crescente e com `x_lines` independentes por tabela (T2.1).
+        Opera apenas na máscara binária auxiliar sem dilatar traços da imagem original.
+        """
+        h, w = img.shape[:2]
+        total_area = float(max(1, h * w))
+        h_lines_mask, v_lines_mask, vm_raw = self._extract_grid_masks(img)
 
         grid_mask = cv2.add(h_lines_mask, v_lines_mask)
         contours, _ = cv2.findContours(grid_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         if not contours:
-            del gray, thresh, hm_raw, vm_raw, h_lines_mask, v_lines_mask, grid_mask
+            del vm_raw, h_lines_mask, v_lines_mask, grid_mask
             raise RuntimeError("Nenhuma estrutura de grade tabular detectada na imagem.")
 
         # Seleciona contornos candidatos com razão de área do bbox >= multi_table_min_area_ratio
@@ -530,7 +1000,7 @@ class VisionGridProcessor:
             for tx, ty, tw, th, y_lines, x_lines in merged_candidates
         ]
 
-        del gray, thresh, hm_raw, vm_raw, h_lines_mask, v_lines_mask, grid_mask
+        del vm_raw, h_lines_mask, v_lines_mask, grid_mask
 
         if not detected_structures:
             raise RuntimeError("Nenhuma estrutura de grade tabular válida (linhas x colunas) detectada.")
@@ -926,17 +1396,18 @@ class VisionGridProcessor:
         cell_text_reader: Optional[Callable[[GridCellCrop], str]] = None,
         encode_crops_b64: bool = True,
     ) -> VisionResult:
-        """Executa normalização, detecção de múltiplas tabelas, recorte seguro, segmentação e `column_map`."""
+        """Executa normalização, deskew/perspectiva, detecção de múltiplas tabelas, recorte seguro, segmentação e `column_map`."""
         img, rotation_applied, scale_factor = self.normalize_image(
             image_bytes, force_rotate_deg=force_rotate_deg
         )
+        alerts: list[Alert] = []
+        img, deskew_angle_deg, perspective_applied = self.deskew_image(img, alerts_out=alerts)
         h, w = img.shape[:2]
         jpeg_bytes = self.encode_jpeg_bytes(img)
         tables = self.detect_tables(img, encode_b64=encode_crops_b64)
         first_table_bbox = tables[0].bbox
         title_crop = self._build_title_crop(img, first_table_bbox)
 
-        alerts: list[Alert] = []
         blocks: list[LogicalBlockCrops] = []
         footer_rows: list[GridRowCrops] = []
         column_map: dict[int, str] = {}
@@ -987,6 +1458,8 @@ class VisionGridProcessor:
             image_height=h,
             rotation_applied=rotation_applied,
             scale_factor=scale_factor,
+            deskew_angle_deg=deskew_angle_deg,
+            perspective_applied=perspective_applied,
             normalized_image_jpeg=jpeg_bytes,
             tables=tables,
             blocks=blocks,

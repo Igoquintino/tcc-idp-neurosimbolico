@@ -45,7 +45,10 @@
       "col_projection_ratio_threshold": 0.30,
       "ink_inner_margin_ratio": 0.12,
       "ink_min_std_dev": 12.0,
-      "header_match_threshold": 0.80
+      "header_match_threshold": 0.80,
+      "deskew_enabled": true,
+      "deskew_min_angle_deg": 0.25,
+      "deskew_max_angle_deg": 15.0
     }
   },
   "columns": [

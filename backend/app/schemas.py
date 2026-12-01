@@ -196,6 +196,8 @@ class VisionResult(BaseModel):
     image_height: int = Field(ge=1)
     rotation_applied: Literal[0, 90, 180, 270] = 0
     scale_factor: float = Field(default=1.0, gt=0.0, le=1.0)
+    deskew_angle_deg: float = 0.0
+    perspective_applied: bool = False
     normalized_image_jpeg: bytes = Field(default=b"", repr=False)
     tables: list[DetectedTable] = Field(default_factory=list)
     blocks: list[LogicalBlockCrops] = Field(default_factory=list)

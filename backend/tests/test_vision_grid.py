@@ -183,6 +183,8 @@ def test_internal_vision_schemas_defaults_and_validators() -> None:
     )
     assert result.rotation_applied == 0
     assert result.scale_factor == 1.0
+    assert result.deskew_angle_deg == 0.0
+    assert result.perspective_applied is False
     assert "normalized_image_jpeg" not in repr(result)
 
 
@@ -833,6 +835,9 @@ def test_all_vision_thresholds_from_profile_t2_9() -> None:
         "ink_inner_margin_ratio": 0.25,
         "ink_min_std_dev": 5.0,
         "header_match_threshold": 0.75,
+        "deskew_enabled": False,
+        "deskew_min_angle_deg": 0.4,
+        "deskew_max_angle_deg": 12.0,
     }
     proc = VisionGridProcessor(custom)
     assert proc.empty_ink_threshold == pytest.approx(0.02)
@@ -846,6 +851,9 @@ def test_all_vision_thresholds_from_profile_t2_9() -> None:
     assert proc.ink_inner_margin_ratio == pytest.approx(0.25)
     assert proc.ink_min_std_dev == pytest.approx(5.0)
     assert proc.header_match_threshold == pytest.approx(0.75)
+    assert proc.deskew_enabled is False
+    assert proc.deskew_min_angle_deg == pytest.approx(0.4)
+    assert proc.deskew_max_angle_deg == pytest.approx(12.0)
 
     # 1. cell_padding_px vindo do perfil afeta compute_inward_crop_bbox
     assert proc.compute_inward_crop_bbox((100, 100, 160, 160)) == (107, 107, 153, 153)
@@ -940,6 +948,11 @@ def test_all_vision_thresholds_from_profile_t2_9() -> None:
         ("ink_min_std_dev", -0.1),
         ("header_match_threshold", 0.0),
         ("header_match_threshold", 1.05),
+        ("deskew_enabled", "yes"),
+        ("deskew_min_angle_deg", -0.1),
+        ("deskew_min_angle_deg", 6.0),
+        ("deskew_max_angle_deg", 0.5),
+        ("deskew_max_angle_deg", 35.0),
         ("margin_rotation_candidates", []),
         ("margin_rotation_candidates", [45]),
     ]
@@ -948,6 +961,13 @@ def test_all_vision_thresholds_from_profile_t2_9() -> None:
         bad_prof["layout"]["vision"][key] = bad_val
         with pytest.raises(ValueError):
             VisionGridProcessor(bad_prof)
+
+    # deskew_min_angle_deg >= deskew_max_angle_deg também é inválido
+    bad_range = _make_custom_domain_profile()
+    bad_range["layout"]["vision"]["deskew_min_angle_deg"] = 2.0
+    bad_range["layout"]["vision"]["deskew_max_angle_deg"] = 2.0
+    with pytest.raises(ValueError):
+        VisionGridProcessor(bad_range)
 
 
 # ---- 7. T2.6 — column_map via Jaro-Winkler no cabeçalho (Achado A4) ----
@@ -1081,14 +1101,17 @@ def test_real_images_column_map_with_ocr_onnx_t2_6() -> None:
             }
             assert not any(a.rule_id == "missing_required_column" for a in res1.alerts)
 
-        # 2) Ficha_de _controle_semanal.jpeg -> 4 colunas legíveis mapeadas sem falso positivo
+        # 2) Ficha_de _controle_semanal.jpeg -> com deskew T2.5, todas as 5 colunas do Perfil #01 são mapeadas
         img2 = BACKEND_DIR / "docs" / "image" / "Ficha_de _controle_semanal.jpeg"
         if img2.is_file():
             res2 = proc.process(img2.read_bytes(), cell_text_reader=ocr_cell_reader)
-            assert res2.column_map[0] == "GAIOLA"
-            assert res2.column_map[1] == "N_AVES"
-            assert res2.column_map[2] == "OVOS_INT"
-            assert res2.column_map[4] == "OVOS_QUEB"
+            assert res2.column_map == {
+                0: "GAIOLA",
+                1: "N_AVES",
+                2: "OVOS_INT",
+                3: "OVOS_QUEB",
+                4: "AVES_MORTAS",
+            }
             assert not any(a.rule_id == "missing_required_column" for a in res2.alerts)
 
         # 3) Outra_ficha_de_controle_semanal.jpeg -> 3 blocos + 4 colunas do perfil + 2 extras alertadas
@@ -1109,5 +1132,227 @@ def test_real_images_column_map_with_ocr_onnx_t2_6() -> None:
             assert not any(a.rule_id == "missing_required_column" for a in res3.alerts)
     finally:
         reset_ocr_engine()
+
+
+# ---- 8. T2.5 — Deskew e perspectiva sem dilatação (Achado A2 / INV-03) ----
+
+
+def _rotate_image_white_bg(img: np.ndarray, angle_deg: float) -> np.ndarray:
+    """Rotaciona imagem sintética em torno do centro com fundo branco (sem borda preta)."""
+    h, w = img.shape[:2]
+    mat = cv2.getRotationMatrix2D((w / 2.0, h / 2.0), angle_deg, 1.0)
+    return cv2.warpAffine(
+        img,
+        mat,
+        (w, h),
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=(255, 255, 255),
+    )
+
+
+def test_deskew_image_rectifies_synthetic_trapezoid_and_rotation_under_0_5_deg_t2_5() -> None:
+    """T2.5 / INV-03: retifica perspectiva trapezoidal + rotação com residual < 0,5°."""
+    proc = VisionGridProcessor(_load_default_profile())
+
+    synth = np.full((900, 700, 3), 255, dtype=np.uint8)
+    for y in range(120, 781, 60):
+        cv2.line(synth, (100, y), (600, y), (0, 0, 0), 3)
+    for x in range(100, 601, 100):
+        cv2.line(synth, (x, 120), (x, 780), (0, 0, 0), 3)
+
+    orig_q = np.array([[100, 120], [600, 120], [600, 780], [100, 780]], dtype=np.float32)
+    dist_q = np.array([[135, 145], [575, 110], [625, 765], [85, 800]], dtype=np.float32)
+    warped_in = cv2.warpPerspective(
+        synth,
+        cv2.getPerspectiveTransform(orig_q, dist_q),
+        (700, 900),
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=(255, 255, 255),
+    )
+
+    h_before, _v_before = proc.measure_grid_skew(warped_in)
+    assert h_before is not None and abs(h_before) > 2.0
+
+    alerts: list[Alert] = []
+    rectified, angle_deg, applied = proc.deskew_image(warped_in, alerts_out=alerts)
+    assert applied is True
+    assert abs(angle_deg) >= 1.5
+    assert alerts == []
+    assert rectified.shape == warped_in.shape
+
+    h_after, v_after = proc.measure_grid_skew(rectified)
+    assert h_after is not None and abs(h_after) < 0.5
+    assert v_after is not None and abs(v_after) < 0.5
+
+    tables = proc.detect_tables(rectified, encode_b64=False)
+    assert len(tables) == 1
+    assert len(tables[0].rows) >= 10
+    assert len(tables[0].x_lines) == 6  # 5 colunas
+
+
+def test_deskew_image_no_dilation_preserves_thin_parallel_strokes_inv03_t2_5() -> None:
+    """INV-03 (Carvalho et al., 2026): sem dilatação — traços paralelos próximos não fundem."""
+    proc = VisionGridProcessor(_load_default_profile())
+
+    x_lines = [100, 220, 340, 460, 580]
+    y_lines = [120, 210, 300, 390, 480, 570]
+    img = _make_synthetic_grid_image(x_lines, y_lines, width=700, height=700, line_thickness=3)
+
+    # Desenha dois traços verticais finos (2 px) separados por 3 px na célula (r=2, c=1)
+    # x ∈ [220..340], y ∈ [300..390] -> centro x=280, y=345
+    img[325:365, 276:278] = (15, 15, 15)  # traço 1 (2 px)
+    img[325:365, 281:283] = (15, 15, 15)  # vão branco de 3 px (278, 279, 280) + traço 2 (2 px)
+
+    tilted = _rotate_image_white_bg(img, 3.0)
+    rectified, _, applied = proc.deskew_image(tilted)
+    assert applied is True
+
+    tables = proc.detect_tables(rectified, encode_b64=False)
+    assert len(tables) == 1
+    cell = tables[0].rows[2].get_cell(1)
+    assert cell is not None
+    crop = proc.crop_cell(rectified, cell)
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+
+    # Perfil horizontal médio no terço central vertical da célula
+    ch = gray.shape[0]
+    profile_1d = np.mean(gray[ch // 3 : (2 * ch) // 3, :], axis=0)
+    dark_cols = np.where(profile_1d < 150)[0]
+    assert len(dark_cols) >= 2
+
+    # Deve haver pelo menos 2 grupos escuros separados por pelo menos 1 coluna clara (>= 180)
+    gaps = np.where(np.diff(dark_cols) > 1)[0]
+    assert len(gaps) >= 1, "Traços paralelos fundiram (possível dilatação indevida)!"
+    left_end = int(dark_cols[gaps[0]])
+    right_start = int(dark_cols[gaps[0] + 1])
+    valley_max = float(np.max(profile_1d[left_end + 1 : right_start]))
+    assert valley_max >= 180.0
+
+
+def test_deskew_image_preserves_aligned_and_gridless_images_without_distortion_t2_5() -> None:
+    """Imagens já alinhadas, sem grade ou com deskew_enabled=False retornam intactas."""
+    proc = VisionGridProcessor(_load_default_profile())
+
+    aligned = _make_synthetic_grid_image(
+        [100, 220, 340, 460, 580],
+        [120, 210, 300, 390, 480],
+        width=700,
+        height=620,
+        line_thickness=3,
+    )
+    out_aligned, ang_aligned, applied_aligned = proc.deskew_image(aligned)
+    assert applied_aligned is False
+    assert ang_aligned == 0.0
+    assert np.array_equal(out_aligned, aligned)
+
+    blank = np.full((600, 500, 3), 255, dtype=np.uint8)
+    out_blank, ang_blank, applied_blank = proc.deskew_image(blank)
+    assert applied_blank is False
+    assert ang_blank == 0.0
+    assert np.array_equal(out_blank, blank)
+
+    tilted = _rotate_image_white_bg(aligned, 3.0)
+    disabled_prof = _load_default_profile()
+    disabled_prof["layout"]["vision"]["deskew_enabled"] = False
+    proc_disabled = VisionGridProcessor(disabled_prof)
+    out_dis, ang_dis, applied_dis = proc_disabled.deskew_image(tilted)
+    assert applied_dis is False
+    assert ang_dis == 0.0
+    assert np.array_equal(out_dis, tilted)
+
+
+def test_deskew_guard_skips_extreme_or_unstable_warp_and_emits_vision_alert_inv03_inv10() -> None:
+    """INV-03 / INV-10: inclinação além do teto ou quadrilátero degenerado emite alerta vision."""
+    prof = _load_default_profile()
+    prof["layout"]["vision"]["deskew_max_angle_deg"] = 2.0
+    proc = VisionGridProcessor(prof)
+
+    aligned = _make_synthetic_grid_image(
+        [100, 220, 340, 460, 580],
+        [120, 210, 300, 390, 480],
+        width=700,
+        height=620,
+        line_thickness=3,
+    )
+    tilted_5deg = _rotate_image_white_bg(aligned, 5.0)
+    alerts: list[Alert] = []
+    out, ang, applied = proc.deskew_image(tilted_5deg, alerts_out=alerts)
+    assert applied is False
+    assert ang == 0.0
+    assert np.array_equal(out, tilted_5deg)
+    assert len(alerts) == 1
+    assert alerts[0].rule_id == "deskew_skipped_unstable"
+    assert alerts[0].source == "vision"
+    assert alerts[0].severity == "warning"
+
+    # Validação geométrica direta rejeita quadrilátero não-convexo ou com razão aberrante
+    dst = np.array([[100, 100], [500, 100], [500, 500], [100, 500]], dtype=np.float32)
+    non_convex = np.array([[100, 100], [500, 100], [200, 200], [100, 500]], dtype=np.float32)
+    extreme_ratio = np.array([[260, 100], [340, 100], [500, 500], [100, 500]], dtype=np.float32)
+    assert VisionGridProcessor._validate_perspective_quad(non_convex, dst, 700, 620) is False
+    assert VisionGridProcessor._validate_perspective_quad(extreme_ratio, dst, 700, 620) is False
+
+
+def test_process_integrates_deskew_and_preserves_multi_table_canvas_t2_5() -> None:
+    """process() retifica imagem inclinada com múltiplas tabelas mantendo canvas e title_crop."""
+    proc = VisionGridProcessor(_load_default_profile())
+
+    img = np.full((1100, 800, 3), 255, dtype=np.uint8)
+    _draw_table_on_canvas(img, [100, 250, 400, 550, 680], [160, 230, 300, 370, 440], filled_cells=[(0, 0), (1, 0)])
+    _draw_table_on_canvas(img, [100, 250, 400, 550, 680], [600, 670, 740, 810, 880], filled_cells=[(0, 0), (1, 0)])
+    tilted = _rotate_image_white_bg(img, 2.5)
+
+    res = proc.process(_encode_image(tilted, ".png"), encode_crops_b64=False)
+    assert res.perspective_applied is True
+    assert abs(res.deskew_angle_deg) >= 1.5
+    assert len(res.tables) == 2
+    assert res.title_crop is not None
+
+    decoded = cv2.imdecode(
+        np.frombuffer(res.normalized_image_jpeg, np.uint8),
+        cv2.IMREAD_COLOR,
+    )
+    assert decoded is not None
+    h_res, v_res = proc.measure_grid_skew(decoded)
+    assert h_res is not None and abs(h_res) < 0.5
+    assert v_res is not None and abs(v_res) < 0.5
+
+
+def test_real_images_deskew_residual_angle_under_0_5_deg_t2_5() -> None:
+    """Critério T2.5: linhas da grade com inclinação residual < 0,5° nas 3 fichas reais."""
+    proc = VisionGridProcessor(_load_default_profile())
+    real_files = [
+        ("Ficha_de_controle_semanal_2.jpeg", 1, 35, 6),
+        ("Ficha_de _controle_semanal.jpeg", 1, 35, 6),
+        ("Outra_ficha_de_controle_semanal.jpeg", 3, 8, 7),
+    ]
+    checked = 0
+    for filename, exp_tables, min_rows, exp_x_lines in real_files:
+        path = BACKEND_DIR / "docs" / "image" / filename
+        if not path.is_file():
+            continue
+        checked += 1
+        img, _, _ = proc.normalize_image(path.read_bytes())
+        alerts: list[Alert] = []
+        rectified, angle_deg, applied = proc.deskew_image(img, alerts_out=alerts)
+        assert applied is True, f"{filename}: esperado applied=True"
+        assert abs(angle_deg) >= 0.5, f"{filename}: ângulo corrigido inesperadamente pequeno ({angle_deg})"
+        assert not any(a.rule_id == "deskew_skipped_unstable" for a in alerts)
+
+        h_after, v_after = proc.measure_grid_skew(rectified)
+        assert h_after is not None and abs(h_after) < 0.5, f"{filename}: h_after={h_after}"
+        assert v_after is not None and abs(v_after) < 0.5, f"{filename}: v_after={v_after}"
+
+        tables = proc.detect_tables(rectified, encode_b64=False)
+        assert len(tables) == exp_tables, f"{filename}: esperadas {exp_tables} tabelas, obtidas {len(tables)}"
+        for table in tables:
+            assert len(table.rows) >= min_rows, f"{filename}: linhas={len(table.rows)} < {min_rows}"
+            assert len(table.x_lines) == exp_x_lines, f"{filename}: x_lines={len(table.x_lines)} != {exp_x_lines}"
+
+    if checked == 0:
+        pytest.skip("Nenhuma ficha real local encontrada em backend/docs/image/")
+
 
 

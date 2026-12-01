@@ -160,6 +160,19 @@
               "type": "number",
               "minimum": 0.01,
               "maximum": 1.0
+            },
+            "deskew_enabled": {
+              "type": "boolean"
+            },
+            "deskew_min_angle_deg": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 5.0
+            },
+            "deskew_max_angle_deg": {
+              "type": "number",
+              "minimum": 1.0,
+              "maximum": 30.0
             }
           }
         }
