@@ -282,7 +282,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T8.1 ✅ | Protocolo de ground truth (≥ 20 fichas) | N2 | 🛡️ INV-01, INV-03, INV-04, INV-05, INV-07, INV-12 | T1.5 ✅ |
 | T8.2 ✅ | `evaluate_metrics.py` (CER, F1) | N2 | 🛡️ INV-01, INV-03, INV-04, INV-07, INV-08, INV-12 | T8.1 ✅ |
 | T8.3 ✅ | Calibração (ECE/Brier) | N3 | 🛡️ INV-01, INV-03, INV-04, INV-05, INV-08, INV-12 | T8.2 ✅, T5.3 ✅ |
-| T8.4 | *Ablation* | N3 | 🛡️ INV-09 | T8.2 ✅ |
+| T8.4 ✅ | *Ablation* | N3 | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-08, INV-09, INV-12 | T8.2 ✅ |
 | T8.5 ✅ | Baseline manual + ChatGPT | N1 | 🛡️ INV-05, INV-12 | — |
 | T8.6 ✅ | Custo por ficha | N1 | 🛡️ INV-01, INV-04, INV-08, INV-12 | T8.2 ✅ |
 | **F9 — Deploy** |||||
@@ -341,6 +341,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S30 | N2 | **T8.1, T8.2** (protocolo *ground truth* LGPD + `ground_truth.py` com bloqueio PII e Cohen's Kappa + `evaluate_metrics.py` preenchido no local congelado com CER `jiwer`, TEC, Precisão/Revocação/F1, `timings_ms` e CLI Markdown/CSV/JSON) | 🛡️ INV-01, INV-03, INV-04, INV-05, INV-07, INV-08, INV-12 | T1.5 ✅, S29 ✅ (concluída) |
 | S31 | N1 | **T8.5, T8.6** (protocolo + planilha pt-BR com BOM de *baseline* manual/ChatGPT + `summarize_baseline_csv` e calculadora de custo por ficha Neurons/OpenRouter integrada a `EvaluationReport`/`format_report_markdown`) | 🛡️ INV-01, INV-04, INV-05, INV-08, INV-12 | T8.2 ✅, S30 ✅ (concluída) |
 | S32 | N3 | **T8.3** (`calibration_metrics.py` em stdlib pura: ECE/Brier/MCE pré e pós-Jev, eficiência HITL `flagged_rate × error_capture_rate`/`missed_errors` e gráfico vetorial SVG `--reliability-svg` sem `matplotlib`/CDNs) | 🛡️ INV-01, INV-03, INV-04, INV-05, INV-08, INV-12 | T8.2 ✅, T5.3 ✅, S31 ✅ (concluída) |
+| S33 | N3 | **T8.4** (`ablation_study.py` + `protocolo_ablation.md`: estudo comparativo `full` vs. `(a) no_symbolic`, `(b) no_jev`, `(c) vlm_all`, `(d) cnn_light` opcional Log #10 e `full_jev_crops` Log #37, derivação contrafactual preservando `raw_value`, `ProvenanceAudit` + `ablation_manifest_sha256` e CLI Markdown/CSV/JSON — **Fase F8 Avaliação 100% concluída: 6/6**) | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-08, INV-09, INV-12 | T8.2 ✅, S32 ✅ (concluída) |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
 ### 10.4 Protocolo de sinalização de invariantes 🛡️
