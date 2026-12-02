@@ -281,7 +281,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | **F8 — Avaliação** |||||
 | T8.1 ✅ | Protocolo de ground truth (≥ 20 fichas) | N2 | 🛡️ INV-01, INV-03, INV-04, INV-05, INV-07, INV-12 | T1.5 ✅ |
 | T8.2 ✅ | `evaluate_metrics.py` (CER, F1) | N2 | 🛡️ INV-01, INV-03, INV-04, INV-07, INV-08, INV-12 | T8.1 ✅ |
-| T8.3 | Calibração (ECE/Brier) | N3 | — | T8.2 ✅, T5.3 ✅ |
+| T8.3 ✅ | Calibração (ECE/Brier) | N3 | 🛡️ INV-01, INV-03, INV-04, INV-05, INV-08, INV-12 | T8.2 ✅, T5.3 ✅ |
 | T8.4 | *Ablation* | N3 | 🛡️ INV-09 | T8.2 ✅ |
 | T8.5 ✅ | Baseline manual + ChatGPT | N1 | 🛡️ INV-05, INV-12 | — |
 | T8.6 ✅ | Custo por ficha | N1 | 🛡️ INV-01, INV-04, INV-08, INV-12 | T8.2 ✅ |
@@ -340,6 +340,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S29 | N3 | **T5.4** (`jev.include_cell_crops` opt-in LGPD-safe + `experiment_jev_crops.py` Brier/ECE `512×512 px` + **Log #37** reavaliando Log #04 com evidência empírica real — **Fase F5 Jev 1.14 100% concluída: 5/5 incluindo P2**) | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-07, INV-08, INV-09, INV-11, INV-12 | T5.3 ✅, S28 ✅ (concluída) |
 | S30 | N2 | **T8.1, T8.2** (protocolo *ground truth* LGPD + `ground_truth.py` com bloqueio PII e Cohen's Kappa + `evaluate_metrics.py` preenchido no local congelado com CER `jiwer`, TEC, Precisão/Revocação/F1, `timings_ms` e CLI Markdown/CSV/JSON) | 🛡️ INV-01, INV-03, INV-04, INV-05, INV-07, INV-08, INV-12 | T1.5 ✅, S29 ✅ (concluída) |
 | S31 | N1 | **T8.5, T8.6** (protocolo + planilha pt-BR com BOM de *baseline* manual/ChatGPT + `summarize_baseline_csv` e calculadora de custo por ficha Neurons/OpenRouter integrada a `EvaluationReport`/`format_report_markdown`) | 🛡️ INV-01, INV-04, INV-05, INV-08, INV-12 | T8.2 ✅, S30 ✅ (concluída) |
+| S32 | N3 | **T8.3** (`calibration_metrics.py` em stdlib pura: ECE/Brier/MCE pré e pós-Jev, eficiência HITL `flagged_rate × error_capture_rate`/`missed_errors` e gráfico vetorial SVG `--reliability-svg` sem `matplotlib`/CDNs) | 🛡️ INV-01, INV-03, INV-04, INV-05, INV-08, INV-12 | T8.2 ✅, T5.3 ✅, S31 ✅ (concluída) |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
 ### 10.4 Protocolo de sinalização de invariantes 🛡️
