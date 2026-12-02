@@ -277,7 +277,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T7.8 ✅ | `ExportBar` (aprovar + baixar) | N1 | 🛡️ INV-01, INV-02, INV-04, INV-05, INV-12 | T6.3 ✅ |
 | T7.9 ✅ | `/perfis` somente leitura | N1 | 🛡️ INV-05, INV-12 | T7.1 |
 | T7.10 ✅ | Eventos de tempo de revisão | N1 | 🛡️ INV-01, INV-04, INV-05, INV-11, INV-12 | T7.6 ✅ |
-| T7.11 | Editor visual de perfis (P3) | N3 | 🛡️ INV-02, INV-04 | T1.3 |
+| T7.11 ✅ | Editor visual de perfis (P3) | N3 | 🛡️ INV-02, INV-04, INV-05, INV-06, INV-09, INV-11, INV-12 | T1.3 ✅ |
 | **F8 — Avaliação** |||||
 | T8.1 | Protocolo de ground truth (≥ 20 fichas) | N2 | 🛡️ INV-05 | T1.5 |
 | T8.2 | `evaluate_metrics.py` (CER, F1) | N2 | — | T8.1 |
@@ -331,6 +331,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S20 | N2 | **T7.6, T7.7** (`CellInspector` + PATCH otimista/rollback + teclado completo; **D3/D4/D6/D7 fechadas no Log #36**) | 🛡️ INV-01, INV-02, INV-04, INV-05, INV-12 | S6 ✅, S19 ✅ (concluída) |
 | S21 | N2 | **T6.1** (Exportação CSV `layout_papel` e `tabular_tidy` com *golden files* byte a byte) | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-09, INV-12 | D7 ✅, S20 ✅ (concluída) |
 | S22 | N1 | **T6.3, T7.8, T7.10, T9.5** (**Fase F6 CSV 100% concluída: 3/3**; **Fase F7 MVP 1 100% concluída: 10/10**; `pipeline_tcc.md` atualizado com D1–D7 e 4 hashes ONNX) | 🛡️ INV-01, INV-02, INV-04, INV-05, INV-09, INV-11, INV-12 | S21 ✅, D1–D7 ✅ (concluída) |
+| S23 | N3 | **T7.11** (Editor visual de perfis em `/perfis` + `POST /api/profiles/validate` + `POST /api/profiles` — **Fase F7 Frontend 100% concluída: 11/11 incluindo P3**) | 🛡️ INV-02, INV-04, INV-05, INV-06, INV-09, INV-11, INV-12 | T1.3 ✅, S22 ✅ (concluída) |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
 ### 10.4 Protocolo de sinalização de invariantes 🛡️
