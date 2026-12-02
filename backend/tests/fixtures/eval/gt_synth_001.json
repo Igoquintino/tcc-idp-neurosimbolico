@@ -1,0 +1,136 @@
+{
+  "job_id": "synth_eval_001",
+  "profile_id": "ensaio_eval_v1",
+  "document_title": "Ficha Sintética de Avaliação",
+  "export_mode": "layout_papel",
+  "blocks": [
+    {
+      "block_index": 1,
+      "metadata": {
+        "lote": "12"
+      },
+      "metadata_cells": {
+        "lote": {
+          "cell_id": "b1-meta-lote",
+          "column": "lote",
+          "raw_value": "12",
+          "parsed_value": "12",
+          "human_value": "12",
+          "extractor_used": "human",
+          "confidence": 1.0,
+          "extractor_confidence": 1.0,
+          "needs_review": false,
+          "reviewed": true,
+          "subgroups_detected": null,
+          "alerts": [],
+          "crop_coordinates": [10, 10, 80, 40]
+        }
+      },
+      "bbox": [0, 0, 400, 300],
+      "rows": [
+        {
+          "row_index": 1,
+          "cells": {
+            "CODIGO": {
+              "cell_id": "b1-r1-CODIGO",
+              "column": "CODIGO",
+              "raw_value": "1",
+              "parsed_value": 1,
+              "human_value": 1,
+              "extractor_used": "human",
+              "confidence": 1.0,
+              "extractor_confidence": 1.0,
+              "needs_review": false,
+              "reviewed": true,
+              "subgroups_detected": null,
+              "alerts": [],
+              "crop_coordinates": [10, 50, 100, 90]
+            },
+            "MEDIDA": {
+              "cell_id": "b1-r1-MEDIDA",
+              "column": "MEDIDA",
+              "raw_value": "15",
+              "parsed_value": 15,
+              "human_value": 15,
+              "extractor_used": "human",
+              "confidence": 1.0,
+              "extractor_confidence": 1.0,
+              "needs_review": false,
+              "reviewed": true,
+              "subgroups_detected": 3,
+              "alerts": [],
+              "crop_coordinates": [110, 50, 210, 90]
+            }
+          },
+          "alerts": []
+        },
+        {
+          "row_index": 2,
+          "cells": {
+            "CODIGO": {
+              "cell_id": "b1-r2-CODIGO",
+              "column": "CODIGO",
+              "raw_value": "2",
+              "parsed_value": 2,
+              "human_value": 2,
+              "extractor_used": "human",
+              "confidence": 1.0,
+              "extractor_confidence": 1.0,
+              "needs_review": false,
+              "reviewed": true,
+              "subgroups_detected": null,
+              "alerts": [],
+              "crop_coordinates": [10, 100, 100, 140]
+            },
+            "MEDIDA": {
+              "cell_id": "b1-r2-MEDIDA",
+              "column": "MEDIDA",
+              "raw_value": "4",
+              "parsed_value": 4,
+              "human_value": 4,
+              "extractor_used": "human",
+              "confidence": 1.0,
+              "extractor_confidence": 1.0,
+              "needs_review": false,
+              "reviewed": true,
+              "subgroups_detected": 1,
+              "alerts": [],
+              "crop_coordinates": [110, 100, 210, 140]
+            }
+          },
+          "alerts": []
+        }
+      ]
+    }
+  ],
+  "footer_notes": {},
+  "document_alerts": [],
+  "stats": {
+    "total_cells": 5,
+    "empty_cells": 0,
+    "ocr_cells": 0,
+    "vlm_cells": 0,
+    "vlm_calls": 0,
+    "jev_calls": 0,
+    "flagged_cells": 0,
+    "rotation_applied": 0,
+    "tables_detected": 1,
+    "timings_ms": {
+      "vision": 0,
+      "extraction": 0,
+      "symbolic": 0,
+      "decision": 0
+    }
+  },
+  "provenance": {
+    "pipeline_version": "0.1.0",
+    "profile_id": "ensaio_eval_v1",
+    "profile_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "vlm_model": "human-ground-truth",
+    "jev_model": "human-ground-truth",
+    "ocr_models_sha256": {},
+    "seed": 42,
+    "temperature": 0.0,
+    "mock_mode": true
+  }
+}
