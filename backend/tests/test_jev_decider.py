@@ -2,9 +2,26 @@
 
 from __future__ import annotations
 
+import ast
+import json
+import logging
 import math
+import re
+from pathlib import Path
 from typing import Any
 
+import httpx
+import pytest
+from app.config import Settings
+from app.pipeline.jev_decider import (
+    JevAnswerItem,
+    JevDecisionResult,
+    build_row_questions,
+    build_row_state,
+    decide_document,
+    question_key_for_template,
+    resolve_question_templates,
+)
 from app.pipeline.review_rules import (
     cell_requires_jev,
     compute_needs_review,
@@ -14,6 +31,8 @@ from app.pipeline.review_rules import (
     select_flagged_columns_for_row,
 )
 from app.schemas import Alert, BlockResult, CellResult, RowResult
+from app.services import profile_loader
+from pydantic import ValidationError
 
 _BBOX = (10, 10, 60, 40)
 
@@ -263,24 +282,7 @@ def test_recompute_document_needs_review_counts_data_and_metadata_cells() -> Non
     assert block.rows[0].cells["PESO"].needs_review is False  # limpa -> volta para False
 
 
-import ast
-import json
-import logging
-import re
-from pathlib import Path
-
-import httpx
-import pytest
-from app.config import Settings
-from app.pipeline.jev_decider import (
-    JevAnswerItem,
-    JevDecisionResult,
-    build_row_questions,
-    build_row_state,
-    decide_document,
-)
-from app.services import profile_loader
-from pydantic import ValidationError
+# --- Testes de JevDecider (T5.1 / T5.3) ---
 
 _PIPELINE_DIR = Path(__file__).resolve().parents[1] / "app" / "pipeline"
 
@@ -533,7 +535,9 @@ async def test_jev_live_http_groups_questions_by_row_and_updates_confidence() ->
                 "model": "typesafe/jev-1.14",
                 "answers": {
                     "N_AVES_plausivel": {"noul": 0.96},
+                    "N_AVES_consistente": {"noul": 0.98},
                     "OVOS_INT_plausivel": {"noul": 0.64},
+                    "OVOS_INT_consistente": {"noul": 0.80},
                 },
             },
         )
@@ -569,7 +573,12 @@ async def test_jev_live_http_groups_questions_by_row_and_updates_confidence() ->
     assert isinstance(body["state"], str)
     assert "image_url" not in json.dumps(body)
     assert "data:image/" not in body["state"]
-    assert set(body["questions"].keys()) == {"N_AVES_plausivel", "OVOS_INT_plausivel"}
+    assert set(body["questions"].keys()) == {
+        "N_AVES_plausivel",
+        "N_AVES_consistente",
+        "OVOS_INT_plausivel",
+        "OVOS_INT_consistente",
+    }
     for q_spec in body["questions"].values():
         assert q_spec["type"] == "noul"
         assert "instructions" in q_spec
@@ -605,7 +614,9 @@ async def test_jev_retries_on_429_and_503_then_succeeds() -> None:
                 "model": "typesafe/jev-1.14",
                 "answers": {
                     "N_AVES_plausivel": {"noul": 0.92},
+                    "N_AVES_consistente": {"noul": 0.95},
                     "OVOS_INT_plausivel": {"noul": 0.71},
+                    "OVOS_INT_consistente": {"noul": 0.85},
                 },
             },
         )
@@ -656,11 +667,17 @@ async def test_jev_invalid_output_and_missing_question_emit_jev_alert() -> None:
     assert cell_bad.needs_review is True
     assert any(a.rule_id == "jev_invalid_output" and a.source == "jev" for a in cell_bad.alerts)
 
-    # 2) Chave ausente em answers (retorna só N_AVES_plausivel, falta OVOS_INT_plausivel)
+    # 2) Chave ausente em answers (retorna só N_AVES_*, falta OVOS_INT_*)
     def partial_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
-            json={"id": "dec-partial", "answers": {"N_AVES_plausivel": {"noul": 0.95}}},
+            json={
+                "id": "dec-partial",
+                "answers": {
+                    "N_AVES_plausivel": {"noul": 0.95},
+                    "N_AVES_consistente": {"noul": 0.96},
+                },
+            },
         )
 
     res_partial = await decide_document(
@@ -826,3 +843,249 @@ async def test_jev_domain_agnostic_profile_and_ast_audit() -> None:
             assert re.search(rf"\b{re.escape(term)}\b", lowered) is None, (
                 f"Termo de domínio {term!r} encontrado em {filename}"
             )
+
+
+@pytest.mark.asyncio
+async def test_jev_question_templates_multiple_and_conservative_aggregation_t5_2() -> None:
+    """T5.2: Gera 1 pergunta por template configurado, agrega via min(noul) e faz fallback."""
+    profile_no_templates = _synthetic_profile(jev_enabled=True, threshold=0.85)
+    profile_no_templates["jev"].pop("question_templates", None)
+    assert resolve_question_templates(profile_no_templates) == ["value_plausible"]
+
+    profile = _synthetic_profile(jev_enabled=True, threshold=0.85)
+    profile["jev"]["question_templates"] = ["value_plausible", "column_consistent", "value_plausible"]
+    assert resolve_question_templates(profile) == ["value_plausible", "column_consistent"]
+    assert question_key_for_template("PESO", "value_plausible") == "PESO_plausivel"
+    assert question_key_for_template("PESO", "column_consistent") == "PESO_consistente"
+    assert question_key_for_template("PESO", "format_valid") == "PESO_formato_valido"
+
+    block = BlockResult(
+        block_index=1,
+        metadata={"lote": "42"},
+        metadata_cells={},
+        bbox=(0, 0, 400, 300),
+        rows=[
+            RowResult(
+                row_index=1,
+                cells={
+                    "PARCELA": _make_cell("b1-r1-PARCELA", "PARCELA", raw_value="1", parsed_value=1, confidence=0.95),
+                    "PESO": _make_cell("b1-r1-PESO", "PESO", raw_value="12.3", parsed_value=12.3, confidence=0.60, extractor_confidence=0.60),
+                },
+                alerts=[],
+            )
+        ],
+    )
+
+    questions = build_row_questions(block.rows[0], ["PESO"], profile)
+    assert list(questions.keys()) == ["PESO_plausivel", "PESO_consistente"]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        assert set(body["questions"].keys()) == {"PESO_plausivel", "PESO_consistente"}
+        return httpx.Response(
+            200,
+            json={
+                "id": "dec-t52-agg",
+                "answers": {
+                    "PESO_plausivel": {"noul": 0.95},
+                    "PESO_consistente": {"noul": 0.58},
+                },
+            },
+        )
+
+    res = await decide_document(
+        [block],
+        profile,
+        settings=_live_settings(max_retries=1),
+        transport=httpx.MockTransport(handler),
+    )
+    cell = res.blocks[0].rows[0].cells["PESO"]
+    assert cell.confidence == pytest.approx(0.58)
+    assert cell.needs_review is True
+    assert cell.raw_value == "12.3"
+    assert cell.parsed_value == pytest.approx(12.3)
+
+
+def test_jev_custom_question_template_safe_rendering_t5_2() -> None:
+    """T5.2 / INV-06: Template customizado substitui placeholders seguros e bloqueia attribute access."""
+    profile = _synthetic_profile(jev_enabled=True, threshold=0.85)
+    tpl = "Verifique {column}={parsed_value} no contexto {domain} sem vazar {column.__class__}"
+    profile["jev"]["question_templates"] = [tpl]
+
+    row = RowResult(
+        row_index=1,
+        cells={
+            "PESO": _make_cell("b1-r1-PESO", "PESO", raw_value="12.3", parsed_value=12.3, confidence=0.60),
+        },
+        alerts=[],
+    )
+    questions = build_row_questions(row, ["PESO"], profile)
+    assert len(questions) == 1
+    q_key, q_spec = next(iter(questions.items()))
+    assert q_key.startswith("PESO_")
+    assert "PESO=12.3" in q_spec["instructions"]
+    assert "Agronomia - Parcelas" in q_spec["instructions"]
+    assert "{column.__class__}" in q_spec["instructions"]
+    assert "type" not in q_spec["instructions"].lower() or q_spec["type"] == "noul"
+
+
+
+@pytest.mark.asyncio
+async def test_jev_upstream_timeout_and_connect_error_emit_jev_unavailable_t5_5() -> None:
+    """T5.5 / INV-03 / INV-10: ReadTimeout e ConnectError geram retries e alerta jev_unavailable."""
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    def timeout_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("read timeout", request=request)
+
+    def connect_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    profile = _synthetic_profile(jev_enabled=True, threshold=0.85)
+    block = BlockResult(
+        block_index=1,
+        metadata={"lote": "42"},
+        metadata_cells={},
+        bbox=(0, 0, 400, 300),
+        rows=[
+            RowResult(
+                row_index=1,
+                cells={
+                    "PARCELA": _make_cell("b1-r1-PARCELA", "PARCELA", raw_value="1", parsed_value=1, confidence=0.95),
+                    "PESO": _make_cell("b1-r1-PESO", "PESO", raw_value="12.3", parsed_value=12.3, confidence=0.60, extractor_confidence=0.60),
+                },
+                alerts=[],
+            )
+        ],
+    )
+
+    for handler in (timeout_handler, connect_handler):
+        sleeps.clear()
+        res = await decide_document(
+            [block],
+            profile,
+            settings=_live_settings(max_retries=2),
+            transport=httpx.MockTransport(handler),
+            sleep_fn=fake_sleep,
+        )
+        assert sleeps == [1.0]
+        assert res.jev_calls == 1
+        cell = res.blocks[0].rows[0].cells["PESO"]
+        assert cell.needs_review is True
+        assert cell.confidence == pytest.approx(0.60)
+        assert any(a.rule_id == "jev_unavailable" and a.source == "jev" for a in cell.alerts)
+        assert len(res.alerts) == 1
+        assert res.alerts[0].rule_id == "jev_unavailable"
+        assert res.alerts[0].source == "jev"
+
+
+@pytest.mark.asyncio
+async def test_jev_upstream_partial_row_failure_continues_remaining_rows_t5_5() -> None:
+    """T5.5 / INV-03: Falha upstream na linha 1 não interrompe processamento da linha 2."""
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    call_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            return httpx.Response(500, json={"error": "boom"})
+        return httpx.Response(
+            200,
+            json={"id": "dec-row-2", "answers": {"PESO_plausivel": {"noul": 0.94}}},
+        )
+
+    profile = _synthetic_profile(jev_enabled=True, threshold=0.85)
+    block = BlockResult(
+        block_index=1,
+        metadata={"lote": "42"},
+        metadata_cells={},
+        bbox=(0, 0, 400, 300),
+        rows=[
+            RowResult(
+                row_index=1,
+                cells={
+                    "PARCELA": _make_cell("b1-r1-PARCELA", "PARCELA", raw_value="1", parsed_value=1, confidence=0.95),
+                    "PESO": _make_cell("b1-r1-PESO", "PESO", raw_value="10.0", parsed_value=10.0, confidence=0.60),
+                },
+                alerts=[],
+            ),
+            RowResult(
+                row_index=2,
+                cells={
+                    "PARCELA": _make_cell("b1-r2-PARCELA", "PARCELA", raw_value="2", parsed_value=2, confidence=0.95),
+                    "PESO": _make_cell("b1-r2-PESO", "PESO", raw_value="11.0", parsed_value=11.0, confidence=0.70),
+                },
+                alerts=[],
+            ),
+        ],
+    )
+
+    res = await decide_document(
+        [block],
+        profile,
+        settings=_live_settings(max_retries=1),
+        transport=httpx.MockTransport(handler),
+        sleep_fn=fake_sleep,
+    )
+    assert res.jev_calls == 2
+    row1_peso = res.blocks[0].rows[0].cells["PESO"]
+    row2_peso = res.blocks[0].rows[1].cells["PESO"]
+    assert row1_peso.needs_review is True
+    assert any(a.rule_id == "jev_unavailable" and a.source == "jev" for a in row1_peso.alerts)
+    assert row2_peso.confidence == pytest.approx(0.94)
+    assert row2_peso.needs_review is False
+    assert len(res.alerts) == 1
+    assert res.alerts[0].rule_id == "jev_unavailable"
+    assert res.alerts[0].source == "jev"
+    assert "1 linha" in res.alerts[0].message
+
+
+@pytest.mark.asyncio
+async def test_jev_unavailable_does_not_duplicate_alert_and_preserves_raw_value_t5_5() -> None:
+    """T5.5 / INV-01 / INV-02: Reexecução com erro upstream não duplica jev_unavailable nem altera raw_value."""
+    profile = _synthetic_profile(jev_enabled=True, threshold=0.85)
+    block = BlockResult(
+        block_index=1,
+        metadata={"lote": "42"},
+        metadata_cells={},
+        bbox=(0, 0, 400, 300),
+        rows=[
+            RowResult(
+                row_index=1,
+                cells={
+                    "PARCELA": _make_cell("b1-r1-PARCELA", "PARCELA", raw_value="1", parsed_value=1, confidence=0.95),
+                    "PESO": _make_cell("b1-r1-PESO", "PESO", raw_value="12.3", parsed_value=12.3, confidence=0.60, extractor_confidence=0.60),
+                },
+                alerts=[],
+            )
+        ],
+    )
+
+    first = await decide_document(
+        [block],
+        profile,
+        settings=_live_settings(max_retries=1),
+        transport=httpx.MockTransport(lambda req: httpx.Response(503)),
+    )
+    second = await decide_document(
+        first.blocks,
+        profile,
+        settings=_live_settings(max_retries=1),
+        transport=httpx.MockTransport(lambda req: httpx.Response(502)),
+    )
+
+    cell = second.blocks[0].rows[0].cells["PESO"]
+    unavail_alerts = [a for a in cell.alerts if a.rule_id == "jev_unavailable"]
+    assert len(unavail_alerts) == 1
+    assert cell.raw_value == "12.3"
+    assert cell.parsed_value == pytest.approx(12.3)
+    assert cell.human_value is None
+    assert cell.extractor_confidence == pytest.approx(0.60)

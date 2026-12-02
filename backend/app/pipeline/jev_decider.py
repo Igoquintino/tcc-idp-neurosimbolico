@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,46 @@ logger = logging.getLogger(__name__)
 _RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 _MAX_RETRY_AFTER_S = 60.0
 _DEFAULT_MOCK_FIXTURE = "row_warning_low_conf"
+_SAFE_PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
+_NON_ALNUM_RE = re.compile(r"[^a-zA-Z0-9_]+")
+
+JEV_QUESTION_TEMPLATE_CATALOG: dict[str, dict[str, Any]] = {
+    "value_plausible": {
+        "suffix": "plausivel",
+        "instructions": (
+            "O valor extraído {column}={parsed_value} "
+            "(raw={raw_value}, extrator={extractor}, tipo={data_type}) é plausível "
+            "como leitura fiel do documento '{document_title}' ({domain}) considerando "
+            "o contexto e os alertas da linha?"
+        ),
+        "criteria": {
+            "true": "Leitura plausível e consistente com o contexto estruturado da linha.",
+            "false": "Provável erro de leitura ou inconsistência que exige revisão humana.",
+        },
+    },
+    "column_consistent": {
+        "suffix": "consistente",
+        "instructions": (
+            "O valor {column}={parsed_value} (tipo={data_type}) é coerente com as "
+            "demais colunas da linha e os metadados do bloco em '{document_title}' ({domain})?"
+        ),
+        "criteria": {
+            "true": "Valor coerente com as outras colunas e metadados da linha.",
+            "false": "Valor discrepante em relação ao restante da linha.",
+        },
+    },
+    "format_valid": {
+        "suffix": "formato_valido",
+        "instructions": (
+            "A leitura {column}={parsed_value} (raw={raw_value}) está compatível com "
+            "o formato esperado ({data_type}) da coluna '{column}' em '{document_title}'?"
+        ),
+        "criteria": {
+            "true": "Formato e representação compatíveis com a definição da coluna.",
+            "false": "Formato anômalo ou sintaxe incompatível com a coluna.",
+        },
+    },
+}
 
 
 class JevAnswerItem(BaseModel):
@@ -89,6 +130,10 @@ def _parse_retry_after(response: httpx.Response, default_delay: float) -> float:
 
 
 def _append_unique_alert(target: list[Alert], alert: Alert) -> None:
+    if alert.source == "jev" and alert.rule_id in {"jev_unavailable", "jev_invalid_output"}:
+        for existing in target:
+            if existing.rule_id == alert.rule_id and existing.source == alert.source:
+                return
     key = (alert.rule_id, alert.severity, alert.source, alert.message)
     for existing in target:
         if (existing.rule_id, existing.severity, existing.source, existing.message) == key:
@@ -96,8 +141,51 @@ def _append_unique_alert(target: list[Alert], alert: Alert) -> None:
     target.append(alert)
 
 
-def _question_key(col_name: str) -> str:
-    return f"{col_name}_plausivel"
+def _row_has_jev_unavailable(row: RowResult, flagged_cols: Sequence[str]) -> bool:
+    for col_name in flagged_cols:
+        cell = row.cells.get(col_name)
+        if cell is None:
+            continue
+        if any(a.rule_id == "jev_unavailable" and a.source == "jev" for a in cell.alerts):
+            return True
+    return False
+
+
+def resolve_question_templates(profile: Mapping[str, Any]) -> list[str]:
+    """Extrai `jev.question_templates` do perfil preservando ordem e deduplicando (T5.2 / INV-04)."""
+    jev_cfg = profile.get("jev") or {}
+    raw_templates = jev_cfg.get("question_templates")
+    if not isinstance(raw_templates, Sequence) or isinstance(raw_templates, (str, bytes)):
+        return ["value_plausible"]
+    resolved: list[str] = []
+    seen: set[str] = set()
+    for item in raw_templates:
+        if isinstance(item, str):
+            cleaned = item.strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                resolved.append(cleaned)
+    return resolved or ["value_plausible"]
+
+
+def question_key_for_template(col_name: str, template_name: str) -> str:
+    """Resolve a chave da pergunta `noul` combinando nome canônico da coluna e template (T5.2)."""
+    entry = JEV_QUESTION_TEMPLATE_CATALOG.get(template_name)
+    if entry is not None:
+        return f"{col_name}_{entry['suffix']}"
+    slug = _NON_ALNUM_RE.sub("_", template_name).strip("_").lower()[:40] or "custom"
+    return f"{col_name}_{slug}"
+
+
+def _render_safe_template(text: str, context: Mapping[str, str]) -> str:
+    """Substitui placeholders simples `{chave}` sem usar `str.format()` nem `eval` (INV-06)."""
+    def _replace(match: re.Match[str]) -> str:
+        key = match.group(1)
+        if key in context:
+            return context[key]
+        return match.group(0)
+
+    return _SAFE_PLACEHOLDER_RE.sub(_replace, text)
 
 
 def build_row_state(
@@ -165,25 +253,54 @@ def build_row_questions(
     flagged_columns: Sequence[str],
     profile: Mapping[str, Any],
 ) -> dict[str, dict[str, Any]]:
-    """Constrói perguntas `noul` por coluna sinalizada da linha (D6 / INV-04)."""
-    _ = profile  # reservado para templates nominais do perfil em T5.2
+    """Constrói perguntas `noul` por coluna sinalizada da linha via `profile.jev.question_templates` (D6 / T5.2 / INV-04)."""
+    templates = resolve_question_templates(profile)
+    col_specs = {
+        str(col["canonical_name"]): col
+        for col in profile.get("columns", [])
+        if isinstance(col, Mapping) and "canonical_name" in col
+    }
+    doc_title = str(profile.get("document_title", "Documento"))
+    domain = str(profile.get("domain", "Geral"))
+
     questions: dict[str, dict[str, Any]] = {}
     for col_name in flagged_columns:
         cell = row.cells.get(col_name)
         if cell is None:
             continue
-        questions[_question_key(col_name)] = {
-            "type": "noul",
-            "instructions": (
-                f"O valor extraído {col_name}={cell.parsed_value!r} "
-                f"(raw={cell.raw_value!r}, extrator={cell.extractor_used}) é plausível "
-                "como leitura fiel do documento considerando o contexto e os alertas da linha?"
-            ),
-            "criteria": {
-                "true": "Leitura plausível e consistente com o contexto estruturado da linha.",
-                "false": "Provável erro de leitura ou inconsistência que exige revisão humana.",
-            },
+        col_spec = col_specs.get(col_name, {})
+        context = {
+            "column": col_name,
+            "parsed_value": repr(cell.parsed_value) if isinstance(cell.parsed_value, str) else str(cell.parsed_value),
+            "raw_value": repr(cell.raw_value) if cell.raw_value is not None else "None",
+            "extractor": str(cell.extractor_used),
+            "data_type": str(col_spec.get("data_type", "text")),
+            "document_title": doc_title,
+            "domain": domain,
         }
+        for tpl_name in templates:
+            q_key = question_key_for_template(col_name, tpl_name)
+            catalog_entry = JEV_QUESTION_TEMPLATE_CATALOG.get(tpl_name)
+            if catalog_entry is not None:
+                instructions = _render_safe_template(catalog_entry["instructions"], context)
+                criteria = dict(catalog_entry["criteria"])
+            else:
+                if " " in tpl_name or "{" in tpl_name:
+                    instructions = _render_safe_template(tpl_name, context)
+                else:
+                    instructions = (
+                        f"Avalie o critério '{tpl_name}' para o valor {col_name}={context['parsed_value']} "
+                        f"(raw={context['raw_value']}, extrator={context['extractor']}) no contexto da linha."
+                    )
+                criteria = {
+                    "true": "Critério atendido considerando os valores e metadados da linha.",
+                    "false": "Critério não atendido ou leitura suspeita que requer revisão humana.",
+                }
+            questions[q_key] = {
+                "type": "noul",
+                "instructions": instructions,
+                "criteria": criteria,
+            }
     return questions
 
 
@@ -211,6 +328,7 @@ def _apply_decision_to_row(
         for col in profile.get("columns", [])
     }
 
+    templates = resolve_question_templates(profile)
     fallback_mock_score = (
         _conservative_mock_fallback(decision.answers)
         if (is_mock and decision is not None)
@@ -237,13 +355,41 @@ def _apply_decision_to_row(
             )
             continue
 
-        q_key = _question_key(col_name)
-        answer = decision.answers.get(q_key)
-        score = answer.noul if answer is not None else None
-        if score is None and is_mock:
-            score = fallback_mock_score
+        expected_keys = [question_key_for_template(col_name, tpl) for tpl in templates]
+        matched_scores: list[float] = []
+        missing_keys: list[str] = []
+        for q_key in expected_keys:
+            answer = decision.answers.get(q_key)
+            if answer is not None and answer.noul is not None:
+                matched_scores.append(float(answer.noul))
+            else:
+                missing_keys.append(q_key)
 
-        if score is None:
+        if is_mock:
+            if matched_scores:
+                cell.confidence = float(min(matched_scores))
+            elif fallback_mock_score is not None:
+                cell.confidence = float(fallback_mock_score)
+            else:
+                _append_unique_alert(
+                    cell.alerts,
+                    Alert(
+                        rule_id="jev_invalid_output",
+                        severity="warning",
+                        source="jev",
+                        message=(
+                            "Fixture mock do Jev não retornou nenhuma probabilidade 'noul' "
+                            f"válida para {col_name}."
+                        ),
+                    ),
+                )
+            continue
+
+        if matched_scores:
+            cell.confidence = float(min(matched_scores))
+
+        if missing_keys:
+            missing_desc = ", ".join(f"'{k}'" for k in missing_keys)
             _append_unique_alert(
                 cell.alerts,
                 Alert(
@@ -252,12 +398,10 @@ def _apply_decision_to_row(
                     source="jev",
                     message=(
                         f"Resposta do Jev omitiu ou invalidou a probabilidade 'noul' "
-                        f"para a pergunta '{q_key}'."
+                        f"para a(s) pergunta(s) {missing_desc}."
                     ),
                 ),
             )
-        else:
-            cell.confidence = float(score)
 
     for col_name, cell in updated_row.cells.items():
         cell.needs_review = compute_needs_review(
@@ -524,6 +668,7 @@ class JevDecider:
             )
 
         jev_calls = 0
+        unavailable_rows = 0
         if self._settings.mock_mode:
             for b_idx, r_idx, flagged_cols in targets:
                 block = work_blocks[b_idx]
@@ -536,6 +681,8 @@ class JevDecider:
                 block.rows[r_idx] = updated_row
                 if called:
                     jev_calls += 1
+                    if _row_has_jev_unavailable(updated_row, flagged_cols):
+                        unavailable_rows += 1
         else:
             # Valida credencial antes de abrir cliente HTTP
             self._build_headers()
@@ -555,13 +702,29 @@ class JevDecider:
                     block.rows[r_idx] = updated_row
                     if called:
                         jev_calls += 1
+                        if _row_has_jev_unavailable(updated_row, flagged_cols):
+                            unavailable_rows += 1
+
+        doc_alerts: list[Alert] = []
+        if unavailable_rows > 0:
+            doc_alerts.append(
+                Alert(
+                    rule_id="jev_unavailable",
+                    severity="warning",
+                    source="jev",
+                    message=(
+                        f"Serviço de decisão Jev indisponível em {unavailable_rows} linha(s); "
+                        "células afetadas mantidas para revisão humana."
+                    ),
+                )
+            )
 
         flagged_cells = recompute_document_needs_review(work_blocks, profile)
         return JevDecisionResult(
             blocks=work_blocks,
             jev_calls=jev_calls,
             flagged_cells=flagged_cells,
-            alerts=[],
+            alerts=doc_alerts,
             model=self._settings.JEV_MODEL_ID,
             mock_mode=self._settings.mock_mode,
         )
