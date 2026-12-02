@@ -13,7 +13,7 @@ SCRIPTS_DIR = BACKEND_DIR / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from download_models import (
+from download_models import (  # noqa: E402
     ManifestError,
     ModelIntegrityError,
     compute_sha256,
@@ -21,7 +21,7 @@ from download_models import (
     load_manifest,
     verify_models,
 )
-from download_models import (
+from download_models import (  # noqa: E402
     main as cli_main,
 )
 
