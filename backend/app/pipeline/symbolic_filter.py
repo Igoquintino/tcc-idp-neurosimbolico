@@ -25,6 +25,7 @@ from app.pipeline.rule_engine import (
     evaluate_row_rules,
     validate_rule_expression,
 )
+from app.pipeline.tfidf_notes import FooterNotesAnalysis, analyze_footer_notes
 from app.schemas import Alert, BlockResult, CellResult, RowResult
 from app.services.orchestrator import compute_needs_review
 from pydantic import BaseModel, Field
@@ -48,6 +49,7 @@ class SymbolicFilterResult(BaseModel):
 
     blocks: list[BlockResult]
     footer_notes: dict[str, str] = Field(default_factory=dict)
+    footer_notes_analysis: FooterNotesAnalysis | None = None
     alerts: list[Alert] = Field(default_factory=list)
     flagged_cells: int = 0
 
@@ -721,6 +723,9 @@ class SymbolicFilter:
             footer_anchors=self._footer_anchors,
             header_match_threshold=self._header_match_threshold,
         )
+        footer_notes_analysis = (
+            analyze_footer_notes(footer_notes) if footer_notes else None
+        )
         flagged_cells = sum(
             1
             for block in blocks_out
@@ -733,6 +738,7 @@ class SymbolicFilter:
         return SymbolicFilterResult(
             blocks=blocks_out,
             footer_notes=footer_notes,
+            footer_notes_analysis=footer_notes_analysis,
             alerts=deduped_doc_alerts,
             flagged_cells=flagged_cells,
         )
