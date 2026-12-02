@@ -20,6 +20,7 @@ from app.pipeline.header_matcher import (
     is_anchor_match,
     match_header_to_column,
 )
+from app.pipeline.review_rules import compute_needs_review
 from app.pipeline.rule_engine import (
     CompiledRule,
     evaluate_row_rules,
@@ -27,7 +28,6 @@ from app.pipeline.rule_engine import (
 )
 from app.pipeline.tfidf_notes import FooterNotesAnalysis, analyze_footer_notes
 from app.schemas import Alert, BlockResult, CellResult, RowResult
-from app.services.orchestrator import compute_needs_review
 from pydantic import BaseModel, Field
 
 _UNIT_SUFFIX_RE = re.compile(

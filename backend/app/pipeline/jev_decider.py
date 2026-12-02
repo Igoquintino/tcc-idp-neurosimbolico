@@ -1,0 +1,588 @@
+"""Etapa 5 — Decisão calibrada via OpenRouter Decisions API / Jev 1.14 (T5.1 e T5.3).
+
+Consulta o modelo `typesafe/jev-1.14` com perguntas `noul` agrupadas por linha (D6)
+exclusivamente para linhas que tenham alertas ou células com confiança abaixo do
+limiar do perfil. Nunca altera `raw_value`, `parsed_value` ou `human_value` (INV-01/02)
+e recalcula `needs_review` pela regra única (`review_rules.py`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import httpx
+from app.config import Settings, get_settings
+from app.pipeline.review_rules import (
+    compute_needs_review,
+    is_cell_extractor_failed,
+    recompute_document_needs_review,
+    select_flagged_columns_for_row,
+)
+from app.schemas import Alert, BlockResult, CellResult, RowResult
+from app.services.mock_fixtures import load_jev_fixture
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictFloat,
+    StrictInt,
+    ValidationError,
+)
+
+logger = logging.getLogger(__name__)
+
+_RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+_MAX_RETRY_AFTER_S = 60.0
+_DEFAULT_MOCK_FIXTURE = "row_warning_low_conf"
+
+
+class JevAnswerItem(BaseModel):
+    """Resposta individual retornada pela OpenRouter Decisions API."""
+
+    model_config = ConfigDict(extra="allow")
+
+    noul: StrictFloat | StrictInt | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        allow_inf_nan=False,
+    )
+
+
+class JevDecisionResponse(BaseModel):
+    """Envelope JSON retornado por `POST /api/alpha/decisions`."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str | None = None
+    model: str | None = None
+    answers: dict[str, JevAnswerItem] = Field(default_factory=dict)
+
+
+class JevDecisionResult(BaseModel):
+    """Saída estruturada da Etapa 5 pronta para revisão HITL (Etapa 6)."""
+
+    blocks: list[BlockResult]
+    jev_calls: int = Field(default=0, ge=0)
+    flagged_cells: int = Field(default=0, ge=0)
+    alerts: list[Alert] = Field(default_factory=list)
+    model: str
+    mock_mode: bool
+
+
+def _parse_retry_after(response: httpx.Response, default_delay: float) -> float:
+    raw = response.headers.get("retry-after")
+    if raw is None:
+        return default_delay
+    try:
+        parsed = float(raw.strip())
+    except ValueError:
+        return default_delay
+    if parsed < 0 or not math.isfinite(parsed):
+        return default_delay
+    return min(parsed, _MAX_RETRY_AFTER_S)
+
+
+def _append_unique_alert(target: list[Alert], alert: Alert) -> None:
+    key = (alert.rule_id, alert.severity, alert.source, alert.message)
+    for existing in target:
+        if (existing.rule_id, existing.severity, existing.source, existing.message) == key:
+            return
+    target.append(alert)
+
+
+def _question_key(col_name: str) -> str:
+    return f"{col_name}_plausivel"
+
+
+def build_row_state(
+    block: BlockResult,
+    row: RowResult,
+    profile: Mapping[str, Any],
+) -> str:
+    """Monta o resumo textual estruturado da linha para `state` (INV-04 / INV-05)."""
+    title = str(profile.get("document_title", "Documento"))
+    domain = str(profile.get("domain", "Geral"))
+
+    meta_parts = [
+        f"{key}={value}"
+        for key, value in sorted(block.metadata.items(), key=lambda item: str(item[0]))
+        if value is not None and str(value).strip() != ""
+    ]
+    meta_desc = f", metadados: {', '.join(meta_parts)}" if meta_parts else ""
+
+    cell_parts: list[str] = []
+    collected_alerts: list[str] = []
+    seen_alerts: set[tuple[str, str, str]] = set()
+
+    for alert in row.alerts:
+        sig = (alert.rule_id, alert.severity, alert.message)
+        if sig not in seen_alerts:
+            seen_alerts.add(sig)
+            collected_alerts.append(f"{alert.rule_id} ({alert.severity}): {alert.message}")
+
+    for col_name, cell in row.cells.items():
+        base_conf = (
+            cell.extractor_confidence
+            if cell.extractor_confidence is not None
+            else cell.confidence
+        )
+        details = [
+            f"raw={cell.raw_value!r}",
+            f"extrator={cell.extractor_used}",
+            f"conf={base_conf:.2f}",
+        ]
+        if cell.subgroups_detected is not None:
+            details.append(f"subgrupos={cell.subgroups_detected}")
+        cell_parts.append(f"{col_name}={cell.parsed_value!r} ({', '.join(details)})")
+
+        for alert in cell.alerts:
+            sig = (alert.rule_id, alert.severity, alert.message)
+            if sig not in seen_alerts:
+                seen_alerts.add(sig)
+                collected_alerts.append(f"{alert.rule_id} ({alert.severity}): {alert.message}")
+
+    alerts_desc = (
+        f" Alertas ativos: {'; '.join(collected_alerts)}."
+        if collected_alerts
+        else " Alertas ativos: nenhum."
+    )
+    return (
+        f"Documento '{title}' ({domain}). "
+        f"Bloco {block.block_index}{meta_desc}, linha {row.row_index}. "
+        f"Valores extraídos: {'; '.join(cell_parts)}."
+        f"{alerts_desc}"
+    )
+
+
+def build_row_questions(
+    row: RowResult,
+    flagged_columns: Sequence[str],
+    profile: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Constrói perguntas `noul` por coluna sinalizada da linha (D6 / INV-04)."""
+    _ = profile  # reservado para templates nominais do perfil em T5.2
+    questions: dict[str, dict[str, Any]] = {}
+    for col_name in flagged_columns:
+        cell = row.cells.get(col_name)
+        if cell is None:
+            continue
+        questions[_question_key(col_name)] = {
+            "type": "noul",
+            "instructions": (
+                f"O valor extraído {col_name}={cell.parsed_value!r} "
+                f"(raw={cell.raw_value!r}, extrator={cell.extractor_used}) é plausível "
+                "como leitura fiel do documento considerando o contexto e os alertas da linha?"
+            ),
+            "criteria": {
+                "true": "Leitura plausível e consistente com o contexto estruturado da linha.",
+                "false": "Provável erro de leitura ou inconsistência que exige revisão humana.",
+            },
+        }
+    return questions
+
+
+def _conservative_mock_fallback(answers: Mapping[str, JevAnswerItem]) -> float | None:
+    valid_scores = [item.noul for item in answers.values() if item.noul is not None]
+    if not valid_scores:
+        return None
+    return min(valid_scores)
+
+
+def _apply_decision_to_row(
+    row: RowResult,
+    flagged_columns: Sequence[str],
+    decision: JevDecisionResponse | None,
+    *,
+    error_rule_id: str | None,
+    error_message: str | None,
+    profile: Mapping[str, Any],
+    is_mock: bool,
+) -> RowResult:
+    updated_row = row.model_copy(deep=True)
+    threshold = float(profile["confidence_threshold"])
+    required_by_column = {
+        str(col["canonical_name"]): bool(col.get("required", False))
+        for col in profile.get("columns", [])
+    }
+
+    fallback_mock_score = (
+        _conservative_mock_fallback(decision.answers)
+        if (is_mock and decision is not None)
+        else None
+    )
+
+    for col_name in flagged_columns:
+        cell: CellResult | None = updated_row.cells.get(col_name)
+        if cell is None:
+            continue
+
+        if cell.extractor_confidence is None:
+            cell.extractor_confidence = cell.confidence
+
+        if decision is None:
+            _append_unique_alert(
+                cell.alerts,
+                Alert(
+                    rule_id=error_rule_id or "jev_unavailable",
+                    severity="warning",
+                    source="jev",
+                    message=error_message or "Falha ao consultar serviço de decisão Jev.",
+                ),
+            )
+            continue
+
+        q_key = _question_key(col_name)
+        answer = decision.answers.get(q_key)
+        score = answer.noul if answer is not None else None
+        if score is None and is_mock:
+            score = fallback_mock_score
+
+        if score is None:
+            _append_unique_alert(
+                cell.alerts,
+                Alert(
+                    rule_id="jev_invalid_output",
+                    severity="warning",
+                    source="jev",
+                    message=(
+                        f"Resposta do Jev omitiu ou invalidou a probabilidade 'noul' "
+                        f"para a pergunta '{q_key}'."
+                    ),
+                ),
+            )
+        else:
+            cell.confidence = float(score)
+
+    for col_name, cell in updated_row.cells.items():
+        cell.needs_review = compute_needs_review(
+            cell_confidence=cell.confidence,
+            alerts=cell.alerts,
+            required=bool(required_by_column.get(col_name, False)),
+            parsed_value=cell.parsed_value,
+            threshold=threshold,
+            extractor_failed=is_cell_extractor_failed(cell),
+        )
+
+    return updated_row
+
+
+class JevDecider:
+    """Cliente assíncrono da OpenRouter Decisions API (Jev 1.14) via `httpx.AsyncClient`."""
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        fixtures_dir: Path | None = None,
+        mock_fixture: str | None = None,
+    ) -> None:
+        self._settings = settings or get_settings()
+        self._transport = transport
+        self._sleep = sleep_fn
+        self._fixtures_dir = fixtures_dir
+        self._mock_fixture = mock_fixture
+
+    def _build_headers(self) -> dict[str, str]:
+        if self._settings.OPENROUTER_API_KEY is None:
+            raise ValueError(
+                "Credencial OPENROUTER_API_KEY ausente em Settings para chamada Jev real (INV-11)."
+            )
+        api_key = self._settings.OPENROUTER_API_KEY.get_secret_value().strip()
+        if not api_key:
+            raise ValueError(
+                "Credencial OPENROUTER_API_KEY vazia em Settings para chamada Jev real (INV-11)."
+            )
+        return {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+
+    def _load_mock_decision(self) -> tuple[JevDecisionResponse | None, str | None, str | None]:
+        fixture_name = self._mock_fixture or _DEFAULT_MOCK_FIXTURE
+        try:
+            raw = load_jev_fixture(fixture_name, fixtures_dir=self._fixtures_dir)
+            parsed = JevDecisionResponse.model_validate(raw)
+            return parsed, None, None
+        except (OSError, ValueError, ValidationError) as exc:
+            return (
+                None,
+                "jev_invalid_output",
+                f"Fixture mock Jev '{fixture_name}' inválida ou indisponível: {type(exc).__name__}.",
+            )
+
+    async def _send_row_decision_with_retries(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        headers: dict[str, str],
+        payload: dict[str, Any],
+    ) -> tuple[JevDecisionResponse | None, str | None, str | None]:
+        max_attempts = max(1, int(self._settings.HTTP_MAX_RETRIES))
+        last_reason = "falha desconhecida no serviço Jev"
+
+        for attempt in range(max_attempts):
+            try:
+                response = await client.post(url, headers=headers, json=payload)
+            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                last_reason = f"erro de rede/timeout ({type(exc).__name__})"
+                logger.warning(
+                    "Falha transitória na chamada Jev (tentativa %d/%d): %s",
+                    attempt + 1,
+                    max_attempts,
+                    type(exc).__name__,
+                )
+                if attempt < max_attempts - 1:
+                    await self._sleep(float(2**attempt))
+                    continue
+                break
+
+            status = response.status_code
+            if status == 200:
+                try:
+                    raw = response.json()
+                except ValueError:
+                    return (
+                        None,
+                        "jev_invalid_output",
+                        "Resposta HTTP 200 do Jev não contém JSON válido.",
+                    )
+                if not isinstance(raw, dict):
+                    return (
+                        None,
+                        "jev_invalid_output",
+                        "Envelope JSON inesperado na resposta HTTP 200 do Jev.",
+                    )
+                try:
+                    return JevDecisionResponse.model_validate(raw), None, None
+                except ValidationError as exc:
+                    return (
+                        None,
+                        "jev_invalid_output",
+                        f"Saída do Jev rejeitada na validação de contrato ({exc.error_count()} erro(s)).",
+                    )
+
+            last_reason = f"HTTP {status}"
+            logger.warning(
+                "Resposta HTTP %d da Decisions API Jev (tentativa %d/%d).",
+                status,
+                attempt + 1,
+                max_attempts,
+            )
+            if status in _RETRYABLE_STATUS_CODES and attempt < max_attempts - 1:
+                delay = _parse_retry_after(response, float(2**attempt))
+                await self._sleep(delay)
+                continue
+            break
+
+        return (
+            None,
+            "jev_unavailable",
+            f"Serviço de decisão Jev indisponível após {max_attempts} tentativa(s): {last_reason}.",
+        )
+
+    async def decide_row(
+        self,
+        block: BlockResult,
+        row: RowResult,
+        profile: Mapping[str, Any],
+        *,
+        flagged_columns: Sequence[str] | None = None,
+        client: httpx.AsyncClient | None = None,
+    ) -> tuple[RowResult, bool]:
+        """Avalia uma linha via Jev 1.14. Retorna `(row_atualizada, chamou_jev)`."""
+        threshold = float(profile["confidence_threshold"])
+        required_by_column = {
+            str(col["canonical_name"]): bool(col.get("required", False))
+            for col in profile.get("columns", [])
+        }
+        selected = (
+            list(flagged_columns)
+            if flagged_columns is not None
+            else select_flagged_columns_for_row(
+                row,
+                threshold=threshold,
+                required_by_column=required_by_column,
+            )
+        )
+        if not selected:
+            clean_copy = row.model_copy(deep=True)
+            for col_name, cell in clean_copy.cells.items():
+                cell.needs_review = compute_needs_review(
+                    cell_confidence=cell.confidence,
+                    alerts=cell.alerts,
+                    required=bool(required_by_column.get(col_name, False)),
+                    parsed_value=cell.parsed_value,
+                    threshold=threshold,
+                    extractor_failed=is_cell_extractor_failed(cell),
+                )
+            return clean_copy, False
+
+        questions = build_row_questions(row, selected, profile)
+        if not questions:
+            return row.model_copy(deep=True), False
+
+        if self._settings.mock_mode:
+            decision, err_rule, err_msg = self._load_mock_decision()
+            updated = _apply_decision_to_row(
+                row,
+                selected,
+                decision,
+                error_rule_id=err_rule,
+                error_message=err_msg,
+                profile=profile,
+                is_mock=True,
+            )
+            return updated, True
+
+        payload = {
+            "model": self._settings.JEV_MODEL_ID,
+            "state": build_row_state(block, row, profile),
+            "questions": questions,
+        }
+        headers = self._build_headers()
+        url = self._settings.OPENROUTER_DECISIONS_URL
+
+        if client is not None:
+            decision, err_rule, err_msg = await self._send_row_decision_with_retries(
+                client, url, headers, payload
+            )
+        else:
+            async with httpx.AsyncClient(
+                timeout=float(self._settings.JEV_TIMEOUT_S),
+                transport=self._transport,
+            ) as owned_client:
+                decision, err_rule, err_msg = await self._send_row_decision_with_retries(
+                    owned_client, url, headers, payload
+                )
+
+        updated = _apply_decision_to_row(
+            row,
+            selected,
+            decision,
+            error_rule_id=err_rule,
+            error_message=err_msg,
+            profile=profile,
+            is_mock=False,
+        )
+        return updated, True
+
+    async def decide_blocks(
+        self,
+        blocks: Sequence[BlockResult],
+        profile: Mapping[str, Any],
+    ) -> JevDecisionResult:
+        """Executa a Etapa 5 sobre todos os blocos, consultando o Jev só em linhas sinalizadas."""
+        work_blocks = [block.model_copy(deep=True) for block in blocks]
+        jev_cfg = profile.get("jev") or {}
+        jev_enabled = bool(jev_cfg.get("enabled", False))
+
+        if not jev_enabled:
+            flagged_cells = recompute_document_needs_review(work_blocks, profile)
+            return JevDecisionResult(
+                blocks=work_blocks,
+                jev_calls=0,
+                flagged_cells=flagged_cells,
+                alerts=[],
+                model=self._settings.JEV_MODEL_ID,
+                mock_mode=self._settings.mock_mode,
+            )
+
+        threshold = float(profile["confidence_threshold"])
+        required_by_column = {
+            str(col["canonical_name"]): bool(col.get("required", False))
+            for col in profile.get("columns", [])
+        }
+
+        targets: list[tuple[int, int, list[str]]] = []
+        for b_idx, block in enumerate(work_blocks):
+            for r_idx, row in enumerate(block.rows):
+                flagged_cols = select_flagged_columns_for_row(
+                    row,
+                    threshold=threshold,
+                    required_by_column=required_by_column,
+                )
+                if flagged_cols:
+                    targets.append((b_idx, r_idx, flagged_cols))
+
+        if not targets:
+            flagged_cells = recompute_document_needs_review(work_blocks, profile)
+            return JevDecisionResult(
+                blocks=work_blocks,
+                jev_calls=0,
+                flagged_cells=flagged_cells,
+                alerts=[],
+                model=self._settings.JEV_MODEL_ID,
+                mock_mode=self._settings.mock_mode,
+            )
+
+        jev_calls = 0
+        if self._settings.mock_mode:
+            for b_idx, r_idx, flagged_cols in targets:
+                block = work_blocks[b_idx]
+                updated_row, called = await self.decide_row(
+                    block,
+                    block.rows[r_idx],
+                    profile,
+                    flagged_columns=flagged_cols,
+                )
+                block.rows[r_idx] = updated_row
+                if called:
+                    jev_calls += 1
+        else:
+            # Valida credencial antes de abrir cliente HTTP
+            self._build_headers()
+            async with httpx.AsyncClient(
+                timeout=float(self._settings.JEV_TIMEOUT_S),
+                transport=self._transport,
+            ) as client:
+                for b_idx, r_idx, flagged_cols in targets:
+                    block = work_blocks[b_idx]
+                    updated_row, called = await self.decide_row(
+                        block,
+                        block.rows[r_idx],
+                        profile,
+                        flagged_columns=flagged_cols,
+                        client=client,
+                    )
+                    block.rows[r_idx] = updated_row
+                    if called:
+                        jev_calls += 1
+
+        flagged_cells = recompute_document_needs_review(work_blocks, profile)
+        return JevDecisionResult(
+            blocks=work_blocks,
+            jev_calls=jev_calls,
+            flagged_cells=flagged_cells,
+            alerts=[],
+            model=self._settings.JEV_MODEL_ID,
+            mock_mode=self._settings.mock_mode,
+        )
+
+
+async def decide_document(
+    blocks: Sequence[BlockResult],
+    profile: Mapping[str, Any],
+    *,
+    settings: Settings | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+    sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    fixtures_dir: Path | None = None,
+    mock_fixture: str | None = None,
+) -> JevDecisionResult:
+    """Helper funcional da Etapa 5 (espelha `extract_document` e `apply_symbolic_filter`)."""
+    decider = JevDecider(
+        settings=settings,
+        transport=transport,
+        sleep_fn=sleep_fn,
+        fixtures_dir=fixtures_dir,
+        mock_fixture=mock_fixture,
+    )
+    return await decider.decide_blocks(blocks, profile)

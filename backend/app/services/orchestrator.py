@@ -7,6 +7,7 @@ from typing import Any, Callable
 from PIL import Image
 
 from app.config import get_settings
+from app.pipeline.review_rules import compute_needs_review
 from app.pipeline.vision_grid import VisionGridProcessor
 from app.schemas import (
     Alert,
@@ -30,23 +31,6 @@ STAGE_PROGRESS: dict[Stage, float] = {
 }
 
 PIPELINE_STAGES: tuple[Stage, ...] = ("vision", "extraction", "symbolic", "decision")
-
-
-def compute_needs_review(
-    cell_confidence: float,
-    alerts: list[Alert],
-    required: bool,
-    parsed_value: Any,
-    threshold: float,
-    extractor_failed: bool = False,
-) -> bool:
-    """Regra única de `needs_review` (doc 03 §2 / agente.md §4.3)."""
-    return (
-        cell_confidence < threshold
-        or any(alert.severity in {"warning", "error"} for alert in alerts)
-        or (required and parsed_value is None)
-        or extractor_failed
-    )
 
 
 def _clamp_bbox(x1: int, y1: int, x2: int, y2: int, width: int, height: int) -> BBox:

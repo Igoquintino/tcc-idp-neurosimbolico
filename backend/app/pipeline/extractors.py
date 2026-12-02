@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 from app.config import get_settings
 from app.pipeline.ocr_onnx import get_ocr_engine
+from app.pipeline.review_rules import compute_needs_review
 from app.pipeline.vlm_client import CloudflareVlmClient, VlmCellOutcome, VlmTallyInput
 from app.schemas import (
     Alert,
@@ -29,7 +30,6 @@ from app.schemas import (
     Severity,
     VisionResult,
 )
-from app.services.orchestrator import compute_needs_review
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
