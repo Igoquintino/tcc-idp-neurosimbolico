@@ -9,6 +9,8 @@ e recalcula `needs_review` pela regra única (`review_rules.py`).
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import logging
 import math
 import re
@@ -42,6 +44,11 @@ _MAX_RETRY_AFTER_S = 60.0
 _DEFAULT_MOCK_FIXTURE = "row_warning_low_conf"
 _SAFE_PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
 _NON_ALNUM_RE = re.compile(r"[^a-zA-Z0-9_]+")
+_SAFE_DATA_URL_RE = re.compile(
+    r"^data:image/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$",
+    re.IGNORECASE,
+)
+_RAW_BASE64_RE = re.compile(r"^[A-Za-z0-9+/=\s]+$")
 
 JEV_QUESTION_TEMPLATE_CATALOG: dict[str, dict[str, Any]] = {
     "value_plausible": {
@@ -110,6 +117,7 @@ class JevDecisionResult(BaseModel):
 
     blocks: list[BlockResult]
     jev_calls: int = Field(default=0, ge=0)
+    crops_sent: int = Field(default=0, ge=0)
     flagged_cells: int = Field(default=0, ge=0)
     alerts: list[Alert] = Field(default_factory=list)
     model: str
@@ -246,6 +254,104 @@ def build_row_state(
         f"Valores extraídos: {'; '.join(cell_parts)}."
         f"{alerts_desc}"
     )
+
+
+def _to_safe_image_data_url(raw_crop: str) -> str | None:
+    """Normaliza base64/data-URL de imagem rejeitando URLs externas ou payloads inválidos (INV-05)."""
+    if not isinstance(raw_crop, str):
+        return None
+    cleaned = raw_crop.strip()
+    if not cleaned:
+        return None
+    if _SAFE_DATA_URL_RE.fullmatch(cleaned):
+        header, payload = cleaned.split(",", 1)
+        compact_payload = "".join(payload.split())
+        try:
+            decoded = base64.b64decode(compact_payload, validate=True)
+        except (binascii.Error, ValueError):
+            return None
+        if not decoded:
+            return None
+        return f"{header},{compact_payload}"
+    if ":" in cleaned or "://" in cleaned:
+        return None
+    if not _RAW_BASE64_RE.fullmatch(cleaned):
+        return None
+    compact = "".join(cleaned.split())
+    try:
+        decoded = base64.b64decode(compact, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if not decoded:
+        return None
+    return f"data:image/png;base64,{compact}"
+
+
+def filter_lgpd_allowed_crops(
+    row: RowResult,
+    flagged_columns: Sequence[str],
+    profile: Mapping[str, Any],
+    cell_crops_b64: Mapping[str, str] | None,
+) -> list[tuple[str, str, str]]:
+    """Guarda LGPD (INV-05 / T5.4): permite apenas recortes isolados de células `vlm_tally`."""
+    if not cell_crops_b64:
+        return []
+    vlm_tally_columns = {
+        str(col["canonical_name"])
+        for col in profile.get("columns", [])
+        if isinstance(col, Mapping) and col.get("extractor") == "vlm_tally"
+    }
+    allowed: list[tuple[str, str, str]] = []
+    for col_name in flagged_columns:
+        if col_name not in vlm_tally_columns:
+            continue
+        cell = row.cells.get(col_name)
+        if cell is None or cell.extractor_used != "vlm_tally":
+            continue
+        raw_crop = cell_crops_b64.get(cell.cell_id)
+        if raw_crop is None:
+            continue
+        data_url = _to_safe_image_data_url(raw_crop)
+        if data_url is None:
+            continue
+        allowed.append((col_name, cell.cell_id, data_url))
+    return allowed
+
+
+def build_row_state_payload(
+    block: BlockResult,
+    row: RowResult,
+    profile: Mapping[str, Any],
+    *,
+    flagged_columns: Sequence[str] | None = None,
+    cell_crops_b64: Mapping[str, str] | None = None,
+    include_cell_crops: bool | None = None,
+) -> tuple[str | list[dict[str, Any]], int]:
+    """Constrói `state` textual ou multimodal (com recortes `vlm_tally` filtrados por INV-05)."""
+    state_text = build_row_state(block, row, profile)
+    enabled = (
+        include_cell_crops
+        if include_cell_crops is not None
+        else bool((profile.get("jev") or {}).get("include_cell_crops", False))
+    )
+    if not enabled:
+        return state_text, 0
+
+    cols = list(flagged_columns) if flagged_columns is not None else list(row.cells.keys())
+    allowed_crops = filter_lgpd_allowed_crops(row, cols, profile, cell_crops_b64)
+    if not allowed_crops:
+        return state_text, 0
+
+    parts: list[dict[str, Any]] = [{"type": "text", "text": state_text}]
+    for col_name, cell_id, data_url in allowed_crops:
+        parts.append(
+            {
+                "type": "text",
+                "text": f"Recorte isolado da célula {cell_id} (coluna {col_name}):",
+            }
+        )
+        parts.append({"type": "image_url", "image_url": {"url": data_url}})
+    return parts, len(allowed_crops)
 
 
 def build_row_questions(
@@ -532,7 +638,7 @@ class JevDecider:
             f"Serviço de decisão Jev indisponível após {max_attempts} tentativa(s): {last_reason}.",
         )
 
-    async def decide_row(
+    async def _decide_row_with_metrics(
         self,
         block: BlockResult,
         row: RowResult,
@@ -540,8 +646,9 @@ class JevDecider:
         *,
         flagged_columns: Sequence[str] | None = None,
         client: httpx.AsyncClient | None = None,
-    ) -> tuple[RowResult, bool]:
-        """Avalia uma linha via Jev 1.14. Retorna `(row_atualizada, chamou_jev)`."""
+        cell_crops_b64: Mapping[str, str] | None = None,
+    ) -> tuple[RowResult, bool, int]:
+        """Avalia uma linha via Jev 1.14. Retorna `(row_atualizada, chamou_jev, crops_enviados)`."""
         threshold = float(profile["confidence_threshold"])
         required_by_column = {
             str(col["canonical_name"]): bool(col.get("required", False))
@@ -567,11 +674,19 @@ class JevDecider:
                     threshold=threshold,
                     extractor_failed=is_cell_extractor_failed(cell),
                 )
-            return clean_copy, False
+            return clean_copy, False, 0
 
         questions = build_row_questions(row, selected, profile)
         if not questions:
-            return row.model_copy(deep=True), False
+            return row.model_copy(deep=True), False, 0
+
+        state_payload, crops_count = build_row_state_payload(
+            block,
+            row,
+            profile,
+            flagged_columns=selected,
+            cell_crops_b64=cell_crops_b64,
+        )
 
         if self._settings.mock_mode:
             decision, err_rule, err_msg = self._load_mock_decision()
@@ -584,11 +699,11 @@ class JevDecider:
                 profile=profile,
                 is_mock=True,
             )
-            return updated, True
+            return updated, True, crops_count
 
         payload = {
             "model": self._settings.JEV_MODEL_ID,
-            "state": build_row_state(block, row, profile),
+            "state": state_payload,
             "questions": questions,
         }
         headers = self._build_headers()
@@ -616,12 +731,35 @@ class JevDecider:
             profile=profile,
             is_mock=False,
         )
-        return updated, True
+        return updated, True, crops_count
+
+    async def decide_row(
+        self,
+        block: BlockResult,
+        row: RowResult,
+        profile: Mapping[str, Any],
+        *,
+        flagged_columns: Sequence[str] | None = None,
+        client: httpx.AsyncClient | None = None,
+        cell_crops_b64: Mapping[str, str] | None = None,
+    ) -> tuple[RowResult, bool]:
+        """Avalia uma linha via Jev 1.14. Retorna `(row_atualizada, chamou_jev)`."""
+        updated, called, _ = await self._decide_row_with_metrics(
+            block,
+            row,
+            profile,
+            flagged_columns=flagged_columns,
+            client=client,
+            cell_crops_b64=cell_crops_b64,
+        )
+        return updated, called
 
     async def decide_blocks(
         self,
         blocks: Sequence[BlockResult],
         profile: Mapping[str, Any],
+        *,
+        cell_crops_b64: Mapping[str, str] | None = None,
     ) -> JevDecisionResult:
         """Executa a Etapa 5 sobre todos os blocos, consultando o Jev só em linhas sinalizadas."""
         work_blocks = [block.model_copy(deep=True) for block in blocks]
@@ -633,6 +771,7 @@ class JevDecider:
             return JevDecisionResult(
                 blocks=work_blocks,
                 jev_calls=0,
+                crops_sent=0,
                 flagged_cells=flagged_cells,
                 alerts=[],
                 model=self._settings.JEV_MODEL_ID,
@@ -661,6 +800,7 @@ class JevDecider:
             return JevDecisionResult(
                 blocks=work_blocks,
                 jev_calls=0,
+                crops_sent=0,
                 flagged_cells=flagged_cells,
                 alerts=[],
                 model=self._settings.JEV_MODEL_ID,
@@ -668,19 +808,22 @@ class JevDecider:
             )
 
         jev_calls = 0
+        total_crops_sent = 0
         unavailable_rows = 0
         if self._settings.mock_mode:
             for b_idx, r_idx, flagged_cols in targets:
                 block = work_blocks[b_idx]
-                updated_row, called = await self.decide_row(
+                updated_row, called, crops_count = await self._decide_row_with_metrics(
                     block,
                     block.rows[r_idx],
                     profile,
                     flagged_columns=flagged_cols,
+                    cell_crops_b64=cell_crops_b64,
                 )
                 block.rows[r_idx] = updated_row
                 if called:
                     jev_calls += 1
+                    total_crops_sent += crops_count
                     if _row_has_jev_unavailable(updated_row, flagged_cols):
                         unavailable_rows += 1
         else:
@@ -692,16 +835,18 @@ class JevDecider:
             ) as client:
                 for b_idx, r_idx, flagged_cols in targets:
                     block = work_blocks[b_idx]
-                    updated_row, called = await self.decide_row(
+                    updated_row, called, crops_count = await self._decide_row_with_metrics(
                         block,
                         block.rows[r_idx],
                         profile,
                         flagged_columns=flagged_cols,
                         client=client,
+                        cell_crops_b64=cell_crops_b64,
                     )
                     block.rows[r_idx] = updated_row
                     if called:
                         jev_calls += 1
+                        total_crops_sent += crops_count
                         if _row_has_jev_unavailable(updated_row, flagged_cols):
                             unavailable_rows += 1
 
@@ -723,6 +868,7 @@ class JevDecider:
         return JevDecisionResult(
             blocks=work_blocks,
             jev_calls=jev_calls,
+            crops_sent=total_crops_sent,
             flagged_cells=flagged_cells,
             alerts=doc_alerts,
             model=self._settings.JEV_MODEL_ID,
@@ -739,6 +885,7 @@ async def decide_document(
     sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
     fixtures_dir: Path | None = None,
     mock_fixture: str | None = None,
+    cell_crops_b64: Mapping[str, str] | None = None,
 ) -> JevDecisionResult:
     """Helper funcional da Etapa 5 (espelha `extract_document` e `apply_symbolic_filter`)."""
     decider = JevDecider(
@@ -748,4 +895,4 @@ async def decide_document(
         fixtures_dir=fixtures_dir,
         mock_fixture=mock_fixture,
     )
-    return await decider.decide_blocks(blocks, profile)
+    return await decider.decide_blocks(blocks, profile, cell_crops_b64=cell_crops_b64)

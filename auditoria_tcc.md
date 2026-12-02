@@ -543,3 +543,27 @@ Na integração com o modelo `typesafe/jev-1.14` (`POST https://openrouter.ai/ap
 * **Modificado:**
   * **Documentos de governança e auditoria (`agente.md`, `docs/auditoria/README.md`, `docs/auditoria/06_backlog_tasks.md`, `docs/auditoria/status_execucao.md`, `backend/docs/image/README.md`):** Atualizados com o fechamento de **D3, D4, D6 e D7**, confirmação EXIF/GPS e marcação de `T7.6 ✅` e `T7.7 ✅`.
 * **Deletado / Descartado:** Alternativas de banco relacional (SQLite/Postgres no MVP 1), endpoint síncrono bloqueante, chamadas ao Jev por célula individual e CSV com vírgula/ponto decimal no padrão US.
+
+
+---
+
+### Log #37
+* **Data:** 02/12/2026
+* **Dia da semana:** Quarta-feira
+* **Hora:** 16h34
+* **Status:** Reavaliação empírica do **Log #04** (`typesafe/jev-1.14` multimodal) e conclusão da **Task `T5.4` (N3, P2)** — **Fase F5 (Jev 1.14) 100% concluída: 5/5 incluindo P2**
+* **Acrescentado:**
+  * **Reavaliação do Log #04 (suporte multimodal no Jev 1.14):** A afirmação original do Log #04 (19/11/2026) de que o modelo Jev *"não processa imagens"* referia-se a versões anteriores somente-texto (`jev-1.13`). Em sondagem empírica real contra `POST https://openrouter.ai/api/alpha/decisions` (`typesafe/jev-1.14-20261014`, provedor `TypeSafe`), comprovou-se que **`typesafe/jev-1.14` aceita imagens (`image_url` em `data:image/png;base64,...` ou JPEG)** quando o campo `state` é enviado como lista multimodal `[{"type": "text", "text": "..."}, {"type": "image_url", "image_url": {"url": "..."}}]`.
+  * **Restrições empíricas descobertas para engenharia e artigo:**
+    1. **Dimensão mínima obrigatória (`512×512 px`):** recortes de `140×76 px` e `256×256 px` (PNG ou JPEG) foram rejeitados pela API com `HTTP 400 Invalid image dimensions.`; imagens de `512×512 px` (PNG/JPEG) retornaram `HTTP 200` com `~1089 input_tokens` (~`$0,000046`/chamada). Recortes nativos menores de células de tabela exigem *letterboxing* em canvas ≥ `512×512 px` antes do envio.
+    2. **Armadilha de serialização em dicionário:** passar `{"image_url": "data:image/..."}` dentro de um objeto JSON arbitrário em `state` retorna `HTTP 200`, mas serializa a string base64 como texto (`~2264 input_tokens`) em vez de acionar o codificador visual — apenas a lista tipada `[{"type": "text", ...}, {"type": "image_url", ...}]` ativa a visão real do modelo.
+  * **Resultado do experimento comparativo A/B (`backend/scripts/experiment_jev_crops.py --live`, 8 casos sintéticos anônimos e cegos — 4 acertos e 4 erros de leitura de marcas de contagem em `512×512 px`, `unavailable_count=0`, `16/16 HTTP 200`):**
+    * **`text_only`** (`include_cell_crops=False`, `crops_sent=0`): Brier Score = **`0,3541`**, ECE = **`0,3313`**, confiança média em acertos = **`0,1775`**, confiança média em erros = **`0,1600`** (separação `+0,0175`), latência média = `681,6 ms`.
+    * **`multimodal_crop`** (`include_cell_crops=True`, `crops_sent=8`): Brier Score = **`0,1030`** (**Δ = `-0,2511`**, redução de **70,9%**), ECE = **`0,1613`** (**Δ = `-0,1700`**, redução de **51,3%**), confiança média em acertos = **`0,7000`** (`S01=0,94`, `S02=0,97`, `S03=0,76`, `S04=0,13`), confiança média em erros = **`0,0225`** (`0,00`, `0,01`, `0,01`, `0,07` — separação **`+0,6775`**), latência média = `671,2 ms`.
+  * **Suporte opt-in LGPD-safe e acréscimos à árvore (🛡️ INV-05 / INV-12):**
+    * Adicionada propriedade opcional `jev.include_cell_crops` (`boolean`, padrão `false` quando ausente) em `backend/profiles/profile.schema.json`.
+    * Implementados `filter_lgpd_allowed_crops`, `build_row_state_payload` e `JevDecisionResult.crops_sent` em `backend/app/pipeline/jev_decider.py`, restringindo o envio estritamente a recortes `data:image/...;base64,...` de células cuja coluna no perfil e `cell.extractor_used` sejam `vlm_tally` (bloqueando `ppocr_onnx`, `empty_default`, `metadata_cells`, zonas periféricas e URLs externas).
+    * Criados `backend/scripts/experiment_jev_crops.py` (métricas Brier/ECE em stdlib pura, benchmark sintético 512×512 e relatório Markdown/JSON) e `backend/tests/test_jev_crops_experiment.py`.
+* **Modificado:**
+  * **Decisão arquitetural sobre `include_cell_crops`:** Mantido como **`false` por padrão** nos perfis de produção (Perfil #01) no MVP 1, habilitável por perfil para o estudo de *ablation*/calibração em fichas reais na Fase F8 (`T8.3` e `T8.4`), preservando o fluxo OCR/VLM → simbólica → Jev do Log #04 sem eliminar a etapa extratora dedicada.
+* **Deletado / Descartado:** Suposição de que `typesafe/jev-1.14` não aceita imagens no `state`; envio direto de recortes nativos `< 512 px` sem *letterboxing* ou de recortes `ppocr_onnx`/periféricos.

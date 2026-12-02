@@ -331,6 +331,9 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "include_cell_crops": {
+          "type": "boolean"
         }
       }
     },
