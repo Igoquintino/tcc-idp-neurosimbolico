@@ -265,7 +265,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | **F6 — CSV** |||||
 | T6.1 ✅ | `layout_papel` e `tabular_tidy` com golden files | N2 | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-09, INV-12 | D7 ✅ |
 | T6.2 ✅ | Precedência `human_value ?? parsed_value` | N1 | 🛡️ INV-01 | — |
-| T6.3 | Rota `/export` com `Content-Disposition` | N1 | — | T6.1, T1.6 |
+| T6.3 ✅ | Rota `/export` com `Content-Disposition` | N1 | 🛡️ INV-01, INV-04, INV-09, INV-11, INV-12 | T6.1 ✅, T1.6 ✅ |
 | **F7 — Frontend** |||||
 | T7.1 ✅ | Base: Vite + Router + `tokens.css` + fontes self-host | N1 | 🛡️ INV-05 | T0.6 |
 | T7.2 ✅ | `ProfileSelector` + `ImageUpload` | N1 | 🛡️ INV-12 | T7.1 |
@@ -274,9 +274,9 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T7.5 ✅ | `ImageViewer` com zoom e bbox sincronizada | N2 | 🛡️ INV-01, INV-04, INV-05 | T7.4 |
 | T7.6 ✅ | `CellInspector` (PATCH otimista + rollback) | N2 | 🛡️ INV-01, INV-02, INV-04, INV-05, INV-12 | T7.4 |
 | T7.7 ✅ | Navegação completa por teclado | N2 | 🛡️ INV-01, INV-02, INV-04, INV-05, INV-12 | T7.6 |
-| T7.8 | `ExportBar` (aprovar + baixar) | N1 | — | T6.3 |
+| T7.8 ✅ | `ExportBar` (aprovar + baixar) | N1 | 🛡️ INV-01, INV-02, INV-04, INV-05, INV-12 | T6.3 ✅ |
 | T7.9 ✅ | `/perfis` somente leitura | N1 | 🛡️ INV-05, INV-12 | T7.1 |
-| T7.10 | Eventos de tempo de revisão | N1 | — | T7.6 |
+| T7.10 ✅ | Eventos de tempo de revisão | N1 | 🛡️ INV-01, INV-04, INV-05, INV-11, INV-12 | T7.6 ✅ |
 | T7.11 | Editor visual de perfis (P3) | N3 | 🛡️ INV-02, INV-04 | T1.3 |
 | **F8 — Avaliação** |||||
 | T8.1 | Protocolo de ground truth (≥ 20 fichas) | N2 | 🛡️ INV-05 | T1.5 |
@@ -290,7 +290,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T9.2 | Host gratuito + CORS | N2 | 🛡️ INV-11 | T9.1 |
 | T9.3 | CI (ruff + pytest mock + build) | N1 | 🛡️ INV-11 | — |
 | T9.4 ✅ | `README.md` raiz | N1 | — | — |
-| T9.5 | Atualizar `pipeline_tcc.md` (D1 e D2 já fechadas; atualizar matriz/rotas/hashes ONNX) | N1 | — | D1 ✅, D2 ✅ |
+| T9.5 ✅ | Atualizar `pipeline_tcc.md` (D1 e D2 já fechadas; atualizar matriz/rotas/hashes ONNX) | N1 | 🛡️ INV-09 | D1 ✅, D2 ✅ |
 
 **Contagem (73 tasks):** N1 = 31 · N2 = 31 · N3 = 11, incluindo as já concluídas.
 
@@ -330,6 +330,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S19 | N1 | **T3.7** (Achado M12 / Log #35 — **Fase F3 Extração 100% concluída: 8/8**) | 🛡️ INV-02, INV-03, INV-04, INV-09 | chave real (autor ✅), S18 ✅ (concluída) |
 | S20 | N2 | **T7.6, T7.7** (`CellInspector` + PATCH otimista/rollback + teclado completo; **D3/D4/D6/D7 fechadas no Log #36**) | 🛡️ INV-01, INV-02, INV-04, INV-05, INV-12 | S6 ✅, S19 ✅ (concluída) |
 | S21 | N2 | **T6.1** (Exportação CSV `layout_papel` e `tabular_tidy` com *golden files* byte a byte) | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-09, INV-12 | D7 ✅, S20 ✅ (concluída) |
+| S22 | N1 | **T6.3, T7.8, T7.10, T9.5** (**Fase F6 CSV 100% concluída: 3/3**; **Fase F7 MVP 1 100% concluída: 10/10**; `pipeline_tcc.md` atualizado com D1–D7 e 4 hashes ONNX) | 🛡️ INV-01, INV-02, INV-04, INV-05, INV-09, INV-11, INV-12 | S21 ✅, D1–D7 ✅ (concluída) |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
 ### 10.4 Protocolo de sinalização de invariantes 🛡️
