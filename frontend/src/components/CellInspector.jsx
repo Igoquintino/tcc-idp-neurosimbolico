@@ -42,6 +42,7 @@ const CellInspector = forwardRef(function CellInspector(
     onEdit,
     onSkip,
     onEditModeChange,
+    onInputMethod,
   },
   ref
 ) {
@@ -136,6 +137,7 @@ const CellInspector = forwardRef(function CellInspector(
     setIsEditing(false);
     onEditModeChange?.(false, { reason: 'submit' });
     inputRef.current?.blur();
+    onInputMethod?.('mouse');
     onEdit?.(cell, coerced);
   }
 
@@ -148,6 +150,7 @@ const CellInspector = forwardRef(function CellInspector(
         setIsEditing(false);
         onEditModeChange?.(false, { reason: 'submit' });
         inputRef.current?.blur();
+        onInputMethod?.('keyboard');
         onEdit?.(cell, coerced);
       }
       return;
@@ -318,7 +321,10 @@ const CellInspector = forwardRef(function CellInspector(
                 type="button"
                 className="btn btn-primary btn-compact"
                 disabled={actionsDisabled}
-                onClick={() => onConfirm?.(cell)}
+                onClick={() => {
+                  onInputMethod?.('mouse');
+                  onConfirm?.(cell);
+                }}
               >
                 <CircleCheck size={15} aria-hidden="true" />
                 <span>Confirmar</span>
@@ -338,7 +344,10 @@ const CellInspector = forwardRef(function CellInspector(
                 type="button"
                 className="btn btn-secondary btn-compact"
                 disabled={!canSkip}
-                onClick={() => onSkip?.()}
+                onClick={() => {
+                  onInputMethod?.('mouse');
+                  onSkip?.();
+                }}
               >
                 <SkipForward size={15} aria-hidden="true" />
                 <span>Pular</span>

@@ -68,11 +68,26 @@ export function patchCell(jobId, cellId, payload) {
   );
 }
 
-export function approve(jobId, reviewer = null) {
+export function approve(jobId, options = null) {
+  let payload = {};
+  if (typeof options === 'string' && options) {
+    payload = { reviewer: options };
+  } else if (options && typeof options === 'object') {
+    payload = {
+      ...(options.reviewer ? { reviewer: options.reviewer } : {}),
+      ...(options.reviewMetrics ? { review_metrics: options.reviewMetrics } : {}),
+    };
+  }
   return requestJson(`/documents/${encodeURIComponent(jobId)}/approve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(reviewer ? { reviewer } : {}),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getReviewMetrics(jobId) {
+  return requestJson(`/documents/${encodeURIComponent(jobId)}/review-metrics`, {
+    method: 'GET',
   });
 }
 
@@ -94,4 +109,59 @@ export function exportUrl(jobId, mode) {
     return base;
   }
   return `${base}?mode=${encodeURIComponent(mode)}`;
+}
+
+export function parseContentDispositionFilename(
+  headerValue,
+  fallback = 'export.csv'
+) {
+  if (!headerValue || typeof headerValue !== 'string') {
+    return fallback;
+  }
+  const quotedMatch = headerValue.match(/filename="([^"]+)"/i);
+  if (quotedMatch?.[1]) {
+    return quotedMatch[1];
+  }
+  const plainMatch = headerValue.match(/filename=([^;\s]+)/i);
+  if (plainMatch?.[1]) {
+    return plainMatch[1].replace(/^["']|["']$/g, '');
+  }
+  return fallback;
+}
+
+export async function downloadExportCsv(jobId, mode) {
+  const response = await fetch(exportUrl(jobId, mode), { method: 'GET' });
+  if (!response.ok) {
+    const contentType = response.headers.get('content-type') || '';
+    const isJson = contentType.includes('application/json');
+    const body = isJson ? await response.json() : null;
+    throw new ApiClientError({
+      status: response.status,
+      code: body?.code || `http_${response.status}`,
+      message: body?.message || `Falha ao baixar CSV (HTTP ${response.status}).`,
+      details: body?.details ?? null,
+    });
+  }
+
+  const blob = await response.blob();
+  const fallbackName = `documento_${mode || 'layout_papel'}.csv`;
+  const filename = parseContentDispositionFilename(
+    response.headers.get('content-disposition'),
+    fallbackName
+  );
+
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = objectUrl;
+    anchor.setAttribute('download', filename);
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+
+  return { filename, blob };
 }

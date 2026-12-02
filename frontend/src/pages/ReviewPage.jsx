@@ -1,13 +1,39 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, CircleCheck, TriangleAlert } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CircleCheck,
+  FileText,
+  TriangleAlert,
+} from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 
-import { cropUrl, getProfile, imageUrl, patchCell } from '../api/client.js';
+import {
+  approve,
+  cropUrl,
+  downloadExportCsv,
+  getProfile,
+  imageUrl,
+  patchCell,
+} from '../api/client.js';
 import AuditTable from '../components/AuditTable.jsx';
 import CellInspector from '../components/CellInspector.jsx';
+import ExportBar from '../components/ExportBar.jsx';
 import ImageViewer from '../components/ImageViewer.jsx';
 import ProcessingStatus from '../components/ProcessingStatus.jsx';
 import useJobPolling from '../hooks/useJobPolling.js';
+import {
+  createReviewMetricsState,
+  finalizeReviewMetrics,
+  recordInteraction,
+} from '../utils/reviewMetrics.js';
 import {
   applyCellUpdateInJob,
   buildOptimisticCell,
@@ -62,12 +88,21 @@ export default function ReviewPage() {
   const reviewRootRef = useRef(null);
   const inspectorRef = useRef(null);
   const savingCellIdsRef = useRef(new Set());
+  const metricsJobIdRef = useRef(null);
+  const reviewMetricsRef = useRef(null);
+  const lastInputMethodRef = useRef('mouse');
+  const exportModeJobIdRef = useRef(null);
+  const keyDownHandlerRef = useRef(null);
 
   const [filter, setFilter] = useState('flagged');
   const [selectedCellId, setSelectedCellId] = useState(null);
   const [profileSpec, setProfileSpec] = useState(null);
   const [savingCellId, setSavingCellId] = useState(null);
   const [saveError, setSaveError] = useState(null);
+  const [exportMode, setExportMode] = useState('layout_papel');
+  const [isExportBusy, setIsExportBusy] = useState(false);
+  const [exportError, setExportError] = useState(null);
+  const [lastDownloadedFilename, setLastDownloadedFilename] = useState(null);
 
   const documentResult = job?.result ?? null;
   const isLocked = job?.status === 'approved';
@@ -105,6 +140,26 @@ export default function ReviewPage() {
     const lookup = new Map(ordered.map((item) => [item.cell.cell_id, item]));
     return { allItems: ordered, pendingItems: pending, itemById: lookup };
   }, [documentResult]);
+
+  useEffect(() => {
+    if (!documentResult) {
+      return;
+    }
+    if (metricsJobIdRef.current !== jobId) {
+      metricsJobIdRef.current = jobId;
+      reviewMetricsRef.current = createReviewMetricsState({
+        cellsFlagged: pendingItems.length,
+      });
+    }
+    if (exportModeJobIdRef.current !== jobId) {
+      exportModeJobIdRef.current = jobId;
+      if (documentResult.export_mode) {
+        setExportMode(documentResult.export_mode);
+      }
+      setExportError(null);
+      setLastDownloadedFilename(null);
+    }
+  }, [documentResult, jobId, pendingItems.length]);
 
   const effectiveSelectedCellId = useMemo(() => {
     if (!documentResult) {
@@ -150,6 +205,12 @@ export default function ReviewPage() {
 
   const handleSelectCell = useCallback((cell) => {
     if (cell?.cell_id) {
+      if (reviewMetricsRef.current) {
+        reviewMetricsRef.current = recordInteraction(reviewMetricsRef.current, {
+          kind: 'navigate',
+          inputMethod: 'mouse',
+        });
+      }
       setSelectedCellId(cell.cell_id);
       setSaveError(null);
     }
@@ -190,11 +251,21 @@ export default function ReviewPage() {
   );
 
   const handleNextFlagged = useCallback(() => {
+    if (reviewMetricsRef.current) {
+      reviewMetricsRef.current = recordInteraction(reviewMetricsRef.current, {
+        kind: 'navigate',
+        inputMethod: 'mouse',
+      });
+    }
     navigateCells(1, { focusTableCell: false });
   }, [navigateCells]);
 
+  const handleInspectorInputMethod = useCallback((method) => {
+    lastInputMethodRef.current = method;
+  }, []);
+
   const submitCellCorrection = useCallback(
-    async (cell, payload) => {
+    async (cell, payload, { inputMethod = 'mouse' } = {}) => {
       if (!cell?.cell_id || !job?.result || isLocked) {
         return;
       }
@@ -242,6 +313,12 @@ export default function ReviewPage() {
       try {
         const serverCell = await patchCell(jobId, previousCell.cell_id, payload);
         setJob((currentJob) => applyCellUpdateInJob(currentJob, serverCell));
+        if (reviewMetricsRef.current) {
+          reviewMetricsRef.current = recordInteraction(reviewMetricsRef.current, {
+            kind: payload.action,
+            inputMethod,
+          });
+        }
       } catch (err) {
         setJob((currentJob) =>
           applyCellUpdateInJob(currentJob, previousCell, {
@@ -266,17 +343,64 @@ export default function ReviewPage() {
   );
 
   const handleConfirmCell = useCallback(
-    (cell) => {
-      submitCellCorrection(cell, { action: 'confirm' });
+    (cell, options = {}) => {
+      const inputMethod = options.inputMethod || lastInputMethodRef.current || 'mouse';
+      lastInputMethodRef.current = 'mouse';
+      submitCellCorrection(cell, { action: 'confirm' }, { inputMethod });
     },
     [submitCellCorrection]
   );
 
   const handleEditCell = useCallback(
-    (cell, value) => {
-      submitCellCorrection(cell, { action: 'edit', value });
+    (cell, value, options = {}) => {
+      const inputMethod = options.inputMethod || lastInputMethodRef.current || 'mouse';
+      lastInputMethodRef.current = 'mouse';
+      submitCellCorrection(cell, { action: 'edit', value }, { inputMethod });
     },
     [submitCellCorrection]
+  );
+
+  const handleDownloadCsv = useCallback(
+    async (selectedMode) => {
+      if (!jobId || isExportBusy) {
+        return;
+      }
+      setIsExportBusy(true);
+      setExportError(null);
+      try {
+        const { filename } = await downloadExportCsv(jobId, selectedMode);
+        setLastDownloadedFilename(filename);
+      } catch (err) {
+        const reason = err?.message || 'erro ao exportar CSV';
+        setExportError(`Não foi possível baixar o CSV (${reason}). Tente novamente.`);
+      } finally {
+        setIsExportBusy(false);
+      }
+    },
+    [jobId, isExportBusy]
+  );
+
+  const handleApproveAndExport = useCallback(
+    async (selectedMode) => {
+      if (!jobId || isExportBusy) {
+        return;
+      }
+      setIsExportBusy(true);
+      setExportError(null);
+      try {
+        const reviewMetrics = finalizeReviewMetrics(reviewMetricsRef.current);
+        const approvedJob = await approve(jobId, { reviewMetrics });
+        setJob(approvedJob);
+        const { filename } = await downloadExportCsv(jobId, selectedMode);
+        setLastDownloadedFilename(filename);
+      } catch (err) {
+        const reason = err?.message || 'erro ao aprovar ou exportar CSV';
+        setExportError(`Não foi possível concluir a aprovação/exportação (${reason}). Tente novamente.`);
+      } finally {
+        setIsExportBusy(false);
+      }
+    },
+    [jobId, isExportBusy, setJob]
   );
 
   const handleEditModeChange = useCallback(
@@ -288,97 +412,120 @@ export default function ReviewPage() {
     [effectiveSelectedCellId, focusTableCellButton]
   );
 
-  useEffect(() => {
+  keyDownHandlerRef.current = function handleKeyDown(event) {
     if (!documentResult) {
-      return undefined;
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      return;
     }
 
-    function handleKeyDown(event) {
-      if (event.ctrlKey || event.metaKey || event.altKey) {
-        return;
-      }
-
-      const active = document.activeElement;
-      if (isEditableElement(active)) {
-        return;
-      }
-
-      const key = event.key;
-      const lowerKey = key.toLowerCase();
-
-      if (lowerKey === 'j') {
-        event.preventDefault();
-        navigateCells(1, { focusTableCell: true });
-        return;
-      }
-
-      if (lowerKey === 'k') {
-        event.preventDefault();
-        navigateCells(-1, { focusTableCell: true });
-        return;
-      }
-
-      if (key === 'Tab') {
-        if (pendingItems.length > 0 && isTabShortcutOrigin(active)) {
-          event.preventDefault();
-          navigateCells(event.shiftKey ? -1 : 1, { focusTableCell: true });
-        }
-        return;
-      }
-
-      if (key === 'Enter') {
-        if (!isLocked && selectedCell && isEnterShortcutOrigin(active)) {
-          event.preventDefault();
-          handleConfirmCell(selectedCell);
-        }
-        return;
-      }
-
-      if (lowerKey === 'e') {
-        if (!isLocked && selectedCell) {
-          event.preventDefault();
-          inspectorRef.current?.startEdit();
-        }
-        return;
-      }
-
-      if (key === 'Escape') {
-        if (inspectorRef.current?.isEditing()) {
-          event.preventDefault();
-          inspectorRef.current.cancelEdit();
-          if (effectiveSelectedCellId) {
-            focusTableCellButton(effectiveSelectedCellId);
-          }
-        }
-        return;
-      }
-
-      if (
-        key.length === 1 &&
-        key !== ' ' &&
-        !isLocked &&
-        selectedCell &&
-        isPrintableShortcutOrigin(active)
-      ) {
-        event.preventDefault();
-        inspectorRef.current?.startEdit(key);
-      }
+    const active = document.activeElement;
+    if (isEditableElement(active)) {
+      return;
     }
 
-    window.addEventListener('keydown', handleKeyDown);
+    const key = event.key;
+    const lowerKey = key.toLowerCase();
+
+    if (lowerKey === 'j') {
+      event.preventDefault();
+      if (reviewMetricsRef.current) {
+        reviewMetricsRef.current = recordInteraction(reviewMetricsRef.current, {
+          kind: 'navigate',
+          inputMethod: 'keyboard',
+        });
+      }
+      navigateCells(1, { focusTableCell: true });
+      return;
+    }
+
+    if (lowerKey === 'k') {
+      event.preventDefault();
+      if (reviewMetricsRef.current) {
+        reviewMetricsRef.current = recordInteraction(reviewMetricsRef.current, {
+          kind: 'navigate',
+          inputMethod: 'keyboard',
+        });
+      }
+      navigateCells(-1, { focusTableCell: true });
+      return;
+    }
+
+    if (key === 'Tab') {
+      if (pendingItems.length > 0 && isTabShortcutOrigin(active)) {
+        event.preventDefault();
+        if (reviewMetricsRef.current) {
+          reviewMetricsRef.current = recordInteraction(reviewMetricsRef.current, {
+            kind: 'navigate',
+            inputMethod: 'keyboard',
+          });
+        }
+        navigateCells(event.shiftKey ? -1 : 1, { focusTableCell: true });
+      }
+      return;
+    }
+
+    if (key === 'Enter') {
+      if (!isLocked && selectedCell && isEnterShortcutOrigin(active)) {
+        event.preventDefault();
+        handleConfirmCell(selectedCell, { inputMethod: 'keyboard' });
+      }
+      return;
+    }
+
+    if (lowerKey === 'e') {
+      if (!isLocked && selectedCell) {
+        event.preventDefault();
+        if (reviewMetricsRef.current) {
+          reviewMetricsRef.current = recordInteraction(reviewMetricsRef.current, {
+            kind: 'navigate',
+            inputMethod: 'keyboard',
+          });
+        }
+        inspectorRef.current?.startEdit();
+      }
+      return;
+    }
+
+    if (key === 'Escape') {
+      if (inspectorRef.current?.isEditing()) {
+        event.preventDefault();
+        inspectorRef.current.cancelEdit();
+        if (effectiveSelectedCellId) {
+          focusTableCellButton(effectiveSelectedCellId);
+        }
+      }
+      return;
+    }
+
+    if (
+      key.length === 1 &&
+      key !== ' ' &&
+      !isLocked &&
+      selectedCell &&
+      isPrintableShortcutOrigin(active)
+    ) {
+      event.preventDefault();
+      if (reviewMetricsRef.current) {
+        reviewMetricsRef.current = recordInteraction(reviewMetricsRef.current, {
+          kind: 'navigate',
+          inputMethod: 'keyboard',
+        });
+      }
+      inspectorRef.current?.startEdit(key);
+    }
+  };
+
+  useLayoutEffect(() => {
+    function onKeyDown(event) {
+      keyDownHandlerRef.current?.(event);
+    }
+    window.addEventListener('keydown', onKeyDown);
     return () => {
-      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', onKeyDown);
     };
-  }, [
-    documentResult,
-    pendingItems.length,
-    isLocked,
-    selectedCell,
-    effectiveSelectedCellId,
-    navigateCells,
-    handleConfirmCell,
-    focusTableCellButton,
-  ]);
+  }, []);
 
   const pendingCount = pendingItems.length;
   const validatedCount = allItems.length - pendingCount;
@@ -504,6 +651,66 @@ export default function ReviewPage() {
             onEdit={handleEditCell}
             onSkip={handleNextFlagged}
             onEditModeChange={handleEditModeChange}
+            onInputMethod={handleInspectorInputMethod}
+          />
+
+          {Array.isArray(documentResult.document_alerts) &&
+            documentResult.document_alerts.length > 0 && (
+              <section
+                className="document-alerts-banner"
+                aria-label="Alertas do documento"
+                role="status"
+              >
+                <h2 className="document-section-heading">
+                  <TriangleAlert size={16} aria-hidden="true" />
+                  <span>Alertas do documento</span>
+                </h2>
+                <ul className="document-alerts-list">
+                  {documentResult.document_alerts.map((alert, idx) => (
+                    <li
+                      key={`${alert.rule_id}-${idx}`}
+                      className="document-alert-item"
+                    >
+                      <strong className="tabular-num">{alert.rule_id}</strong>{' '}
+                      <span>({alert.source}): {alert.message}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+          {documentResult.footer_notes &&
+            Object.keys(documentResult.footer_notes).length > 0 && (
+              <section
+                className="footer-notes-panel"
+                aria-label="Observações da ficha"
+              >
+                <h2 className="document-section-heading">
+                  <FileText size={16} aria-hidden="true" />
+                  <span>Observações da ficha</span>
+                </h2>
+                <dl className="footer-notes-list">
+                  {Object.entries(documentResult.footer_notes).map(([key, text]) => (
+                    <div key={key} className="footer-note-item">
+                      <dt className="footer-note-key tabular-num">{key}</dt>
+                      <dd className="footer-note-text">{String(text)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            )}
+
+          <ExportBar
+            jobId={jobId}
+            status={job?.status}
+            pendingCount={pendingCount}
+            mode={exportMode}
+            onModeChange={setExportMode}
+            isBusy={isExportBusy}
+            error={exportError}
+            lastDownloadedFilename={lastDownloadedFilename}
+            onApproveAndExport={handleApproveAndExport}
+            onDownloadCsv={handleDownloadCsv}
           />
         </>
       )}
