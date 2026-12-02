@@ -263,7 +263,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T5.4 | Experimento: recorte no `state` do Jev (P2) | N3 | 🛡️ INV-05 | T5.3 |
 | T5.5 | Falha no upstream → `jev_unavailable` | N1 | 🛡️ INV-03, INV-10 | T5.1 |
 | **F6 — CSV** |||||
-| T6.1 | `layout_papel` e `tabular_tidy` com golden files | N2 | 🛡️ INV-09 | — |
+| T6.1 ✅ | `layout_papel` e `tabular_tidy` com golden files | N2 | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-09, INV-12 | D7 ✅ |
 | T6.2 ✅ | Precedência `human_value ?? parsed_value` | N1 | 🛡️ INV-01 | — |
 | T6.3 | Rota `/export` com `Content-Disposition` | N1 | — | T6.1, T1.6 |
 | **F7 — Frontend** |||||
@@ -329,6 +329,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S18 | N2 | **T3.3, T3.6** (Fase F3 Extração 7/8 — resta apenas T3.7 com chave real) | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-07, INV-10, INV-12 | S17 ✅ (concluída) |
 | S19 | N1 | **T3.7** (Achado M12 / Log #35 — **Fase F3 Extração 100% concluída: 8/8**) | 🛡️ INV-02, INV-03, INV-04, INV-09 | chave real (autor ✅), S18 ✅ (concluída) |
 | S20 | N2 | **T7.6, T7.7** (`CellInspector` + PATCH otimista/rollback + teclado completo; **D3/D4/D6/D7 fechadas no Log #36**) | 🛡️ INV-01, INV-02, INV-04, INV-05, INV-12 | S6 ✅, S19 ✅ (concluída) |
+| S21 | N2 | **T6.1** (Exportação CSV `layout_papel` e `tabular_tidy` com *golden files* byte a byte) | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-09, INV-12 | D7 ✅, S20 ✅ (concluída) |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
 ### 10.4 Protocolo de sinalização de invariantes 🛡️
