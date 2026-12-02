@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from app.pipeline.csv_exporter import (
     UTF8_BOM,
+    build_export_filename,
     export_document_csv,
     export_document_csv_text,
     export_value,
@@ -539,4 +540,59 @@ def test_golden_files_match_byte_for_byte_inv09(
     actual_bytes = export_document_csv(doc, export_mode, profile=profile)
 
     assert actual_bytes == expected_bytes
+
+
+def test_build_export_filename_profile_01_and_sanitization() -> None:
+    doc = _build_two_block_doc()
+    profile = profile_loader.load_profile("zootecnia_controle_semanal_v1")
+
+    assert (
+        build_export_filename(doc, "layout_papel", profile=profile)
+        == "zootecnia_controle_semanal_v1_2_14-11-26_layout_papel.csv"
+    )
+    assert (
+        build_export_filename(doc, "tabular_tidy", profile=profile)
+        == "zootecnia_controle_semanal_v1_2_14-11-26_tabular_tidy.csv"
+    )
+
+    # Sanitização contra path traversal / header injection / aspas / CRLF + precedência human_value
+    dirty_doc = _build_two_block_doc()
+    dirty_doc.blocks[0].metadata_cells["data_coleta"].human_value = '../evil"\r\n/14/11/26'
+    dirty_doc.blocks[0].metadata_cells["grupo"].human_value = "Lote Á/B"
+    dirty_name = build_export_filename(dirty_doc, "layout_papel", profile=profile)
+    assert '"' not in dirty_name
+    assert "/" not in dirty_name
+    assert "\\" not in dirty_name
+    assert "\r" not in dirty_name and "\n" not in dirty_name
+    assert ".." not in dirty_name
+    assert dirty_name.endswith("_layout_papel.csv")
+    assert "Lote_A-B" in dirty_name
+    assert "14-11-26" in dirty_name
+
+    # Fallback para job_id sem metadados ou sem blocos
+    empty_doc = _make_doc([], profile_id="gen_v1", document_title="Vazio")
+    assert build_export_filename(empty_doc, "tabular_tidy") == "gen_v1_job-csv-01_tabular_tidy.csv"
+
+    # Perfil sintético genérico (INV-04)
+    generic_profile: dict[str, Any] = {
+        "layout": {
+            "peripheral_metadata": [
+                {"field": "data_ensaio", "search_zones": ["top_header"]},
+                {"field": "lote", "search_zones": ["document_title_area"]},
+            ]
+        }
+    }
+    generic_block = BlockResult(
+        block_index=1,
+        metadata={"data_ensaio": "02/12/26", "lote": "L9"},
+        metadata_cells={},
+        bbox=(0, 0, 100, 100),
+        rows=[],
+    )
+    generic_doc = _make_doc([generic_block], profile_id="lab_v1", document_title="Lab")
+    assert (
+        build_export_filename(generic_doc, "layout_papel", profile=generic_profile)
+        == "lab_v1_L9_02-12-26_layout_papel.csv"
+    )
+
 

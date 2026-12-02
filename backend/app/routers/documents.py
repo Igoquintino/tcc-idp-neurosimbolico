@@ -1,6 +1,4 @@
-import csv
-import re
-from io import BytesIO, StringIO
+from io import BytesIO
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Form, Query, Response, UploadFile
@@ -9,7 +7,12 @@ from pydantic import BaseModel
 
 from app.config import Settings, get_settings
 from app.errors import ApiError
-from app.pipeline.csv_exporter import export_value
+from app.pipeline.csv_exporter import (
+    build_export_filename,
+)
+from app.pipeline.csv_exporter import (
+    export_document_csv as render_csv_bytes,
+)
 from app.schemas import (
     CellCorrection,
     CellResult,
@@ -18,6 +21,8 @@ from app.schemas import (
     ExportMode,
     JobCreated,
     JobStatus,
+    ReviewMetrics,
+    ReviewMetricsLogEntry,
 )
 from app.services import profile_loader, storage
 from app.services.orchestrator import run_pipeline_job
@@ -26,13 +31,13 @@ router = APIRouter(prefix="/api/documents", tags=["documents"])
 legacy_processar_router = APIRouter(tags=["documents"])
 
 _NOT_READY_STATES = frozenset({"queued", "processing", "failed"})
-_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 _ALLOWED_IMAGE_MIMES = frozenset({"image/jpeg", "image/jpg", "image/png", "image/webp"})
 _ALLOWED_PIL_FORMATS = frozenset({"JPEG", "PNG", "WEBP"})
 
 
 class ApproveRequest(BaseModel):
     reviewer: Optional[str] = None
+    review_metrics: Optional[ReviewMetrics] = None
 
 
 def _get_job_status_or_404(job_id: str) -> JobStatus:
@@ -67,63 +72,6 @@ def _find_cell_in_doc(doc: DocumentResponse, cell_id: str) -> CellResult:
         "cell_not_found",
         f"Célula '{cell_id}' não encontrada no job '{doc.job_id}'.",
     )
-
-
-def _render_csv_bytes(
-    doc: DocumentResponse, export_mode: ExportMode, *, delimiter: str
-) -> bytes:
-    buf = StringIO()
-    writer = csv.writer(buf, delimiter=delimiter, lineterminator="\n")
-
-    if export_mode == "tabular_tidy":
-        meta_keys: list[str] = []
-        col_names: list[str] = []
-        for block in doc.blocks:
-            for k in block.metadata:
-                if k not in meta_keys:
-                    meta_keys.append(k)
-            for row in block.rows:
-                for col in row.cells:
-                    if col not in col_names:
-                        col_names.append(col)
-
-        writer.writerow([*meta_keys, *col_names])
-        for block in doc.blocks:
-            meta_vals = [str(block.metadata.get(k, "")) for k in meta_keys]
-            for row in block.rows:
-                row_vals = [
-                    export_value(row.cells[col]) if col in row.cells else ""
-                    for col in col_names
-                ]
-                writer.writerow([*meta_vals, *row_vals])
-    else:
-        for b_idx, block in enumerate(doc.blocks):
-            col_names: list[str] = []
-            for row in block.rows:
-                for col in row.cells:
-                    if col not in col_names:
-                        col_names.append(col)
-
-            if b_idx > 0:
-                writer.writerow([""] * max(1, len(col_names)))
-
-            if block.metadata:
-                meta_row = [f"{k}: {v}" for k, v in block.metadata.items()]
-                if len(meta_row) < len(col_names):
-                    meta_row.extend([""] * (len(col_names) - len(meta_row)))
-                writer.writerow(meta_row)
-
-            if col_names:
-                writer.writerow(col_names)
-                for row in block.rows:
-                    writer.writerow(
-                        [
-                            export_value(row.cells[col]) if col in row.cells else ""
-                            for col in col_names
-                        ]
-                    )
-
-    return b"\xef\xbb\xbf" + buf.getvalue().encode("utf-8")
 
 
 @router.post("", status_code=202, response_model=JobCreated)
@@ -260,10 +208,16 @@ def patch_cell(
 @router.post("/{job_id}/approve", response_model=JobStatus)
 def approve_document(
     job_id: str,
-    _payload: Optional[ApproveRequest] = Body(default=None),
+    payload: Optional[ApproveRequest] = Body(default=None),
 ) -> JobStatus:
-    """Marca o job revisado como aprovado (`status=approved`)."""
+    """Marca o job revisado como aprovado (`status=approved`) e registra métricas."""
     _require_ready_result(job_id)
+    if payload is not None and payload.review_metrics is not None:
+        storage.append_review_metrics(
+            job_id,
+            payload.review_metrics,
+            reviewer=payload.reviewer,
+        )
     return storage.update_job_status(
         job_id,
         status="approved",
@@ -281,16 +235,26 @@ def export_document_csv(
     """Exporta o resultado revisado em CSV determinístico UTF-8 com BOM."""
     _, doc = _require_ready_result(job_id)
     export_mode: ExportMode = mode or doc.export_mode
-    csv_bytes = _render_csv_bytes(doc, export_mode, delimiter=settings.CSV_DELIMITER)
+    try:
+        profile = profile_loader.load_profile(doc.profile_id)
+    except profile_loader.ProfileNotFoundError:
+        profile = None
 
-    safe_profile = _SAFE_FILENAME_RE.sub("_", doc.profile_id)
-    safe_job = _SAFE_FILENAME_RE.sub("_", job_id)
-    filename = f"{safe_profile}_{safe_job}_{export_mode}.csv"
+    csv_bytes = render_csv_bytes(
+        doc,
+        export_mode,
+        delimiter=settings.CSV_DELIMITER,
+        profile=profile,
+    )
+    filename = build_export_filename(doc, export_mode, profile=profile)
 
     return Response(
         content=csv_bytes,
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
@@ -299,6 +263,15 @@ def list_document_corrections(job_id: str) -> list[CorrectionLogEntry]:
     """Retorna o log cronológico append-only de correções humanas do job."""
     try:
         return storage.list_corrections(job_id)
+    except (storage.JobNotFoundError, ValueError) as exc:
+        raise ApiError(404, "job_not_found", str(exc)) from exc
+
+
+@router.get("/{job_id}/review-metrics", response_model=list[ReviewMetricsLogEntry])
+def list_document_review_metrics(job_id: str) -> list[ReviewMetricsLogEntry]:
+    """Retorna o log cronológico append-only de métricas de revisão do job."""
+    try:
+        return storage.list_review_metrics(job_id)
     except (storage.JobNotFoundError, ValueError) as exc:
         raise ApiError(404, "job_not_found", str(exc)) from exc
 

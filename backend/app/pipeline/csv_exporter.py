@@ -1,4 +1,6 @@
 import csv
+import re
+import unicodedata
 from collections.abc import Mapping
 from io import StringIO
 from typing import Any
@@ -11,6 +13,9 @@ DEFAULT_CSV_DECIMAL_SEP: str = ","
 
 _VALID_EXPORT_MODES = frozenset({"layout_papel", "tabular_tidy"})
 _VALID_DECIMAL_SEPS = frozenset({",", "."})
+_NON_FILENAME_CHARS_RE = re.compile(r"[^A-Za-z0-9_.-]+")
+_MULTI_DOT_RE = re.compile(r"\.{2,}")
+_MULTI_UNDERSCORE_RE = re.compile(r"_+")
 
 
 def _validate_decimal_sep(decimal_sep: str) -> None:
@@ -226,6 +231,80 @@ def export_document_csv_text(
                     )
 
     return buf.getvalue()
+
+
+def _sanitize_filename_segment(value: str, *, max_len: int = 48) -> str:
+    """Normaliza segmento para nome de arquivo seguro (sem separadores, aspas, CRLF ou '..')."""
+    normalized = unicodedata.normalize("NFKD", str(value))
+    ascii_text = normalized.encode("ascii", "ignore").decode("ascii")
+    replaced = ascii_text.replace("/", "-").replace("\\", "-")
+    cleaned = _NON_FILENAME_CHARS_RE.sub("_", replaced)
+    cleaned = _MULTI_DOT_RE.sub("_", cleaned)
+    cleaned = _MULTI_UNDERSCORE_RE.sub("_", cleaned)
+    cleaned = cleaned.strip("_.-")
+    if len(cleaned) > max_len:
+        cleaned = cleaned[:max_len].strip("_.-")
+    return cleaned
+
+
+def _ordered_filename_metadata_keys(
+    first_block: BlockResult,
+    profile: Mapping[str, Any] | None,
+) -> list[str]:
+    if profile is None:
+        return _collect_block_metadata_keys(first_block, [])
+    layout = profile.get("layout")
+    peripheral = layout.get("peripheral_metadata") if isinstance(layout, Mapping) else None
+    if not isinstance(peripheral, list):
+        return _collect_block_metadata_keys(first_block, [])
+
+    title_scope: list[str] = []
+    other_scope: list[str] = []
+    for item in peripheral:
+        if not isinstance(item, Mapping):
+            continue
+        field = item.get("field")
+        if not isinstance(field, str) or not field:
+            continue
+        zones = item.get("search_zones")
+        is_title_area = isinstance(zones, list) and "document_title_area" in zones
+        target = title_scope if is_title_area else other_scope
+        if field not in title_scope and field not in other_scope:
+            target.append(field)
+    return _collect_block_metadata_keys(first_block, [*title_scope, *other_scope])
+
+
+def build_export_filename(
+    doc: DocumentResponse,
+    export_mode: ExportMode | None = None,
+    *,
+    profile: Mapping[str, Any] | None = None,
+) -> str:
+    """Gera nome determinístico e sanitizado `{profile_id}_{metadados}_{mode}.csv` (INV-04)."""
+    resolved_mode: str = export_mode if export_mode is not None else doc.export_mode
+    if resolved_mode not in _VALID_EXPORT_MODES:
+        raise ValueError(
+            f"export_mode inválido: {resolved_mode!r}. "
+            "Esperado 'layout_papel' ou 'tabular_tidy'."
+        )
+
+    safe_profile = _sanitize_filename_segment(doc.profile_id, max_len=64) or "export"
+    tokens: list[str] = []
+    if doc.blocks:
+        first_block = doc.blocks[0]
+        for key in _ordered_filename_metadata_keys(first_block, profile):
+            raw_token = _resolve_block_metadata_value(
+                first_block, key, decimal_sep="."
+            )
+            safe_token = _sanitize_filename_segment(raw_token)
+            if safe_token:
+                tokens.append(safe_token)
+
+    if not tokens:
+        fallback = _sanitize_filename_segment(doc.job_id) or "documento"
+        tokens.append(fallback)
+
+    return f"{safe_profile}_{'_'.join(tokens)}_{resolved_mode}.csv"
 
 
 def export_document_csv(

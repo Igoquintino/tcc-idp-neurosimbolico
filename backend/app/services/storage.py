@@ -16,6 +16,8 @@ from app.schemas import (
     JobCreated,
     JobState,
     JobStatus,
+    ReviewMetrics,
+    ReviewMetricsLogEntry,
     Stage,
 )
 
@@ -348,3 +350,47 @@ def apply_cell_correction(
     save_result(job_id, result, data_dir=data_dir)
     append_correction(job_id, entry, data_dir=data_dir)
     return cell.model_copy(deep=True), entry
+
+
+def append_review_metrics(
+    job_id: str,
+    metrics: ReviewMetrics,
+    *,
+    reviewer: str | None = None,
+    timestamp: str | None = None,
+    data_dir: Path | None = None,
+) -> ReviewMetricsLogEntry:
+    """Acrescenta eventos de tempo de revisão em `review_metrics.jsonl` (append-only)."""
+    job_dir = _resolve_job_dir(job_id, data_dir=data_dir)
+    _read_status_payload(job_dir, job_id)
+    ts = timestamp if timestamp is not None else datetime.now(timezone.utc).isoformat()
+    entry = ReviewMetricsLogEntry(
+        recorded_at=ts,
+        job_id=job_id,
+        reviewer=reviewer,
+        **metrics.model_dump(),
+    )
+    metrics_path = job_dir / "review_metrics.jsonl"
+    line = entry.model_dump_json() + "\n"
+    with metrics_path.open("a", encoding="utf-8") as handle:
+        handle.write(line)
+        handle.flush()
+    return entry
+
+
+def list_review_metrics(
+    job_id: str, data_dir: Path | None = None
+) -> list[ReviewMetricsLogEntry]:
+    """Lê as entradas registradas em `review_metrics.jsonl` na ordem cronológica."""
+    job_dir = _resolve_job_dir(job_id, data_dir=data_dir)
+    _read_status_payload(job_dir, job_id)
+    metrics_path = job_dir / "review_metrics.jsonl"
+    if not metrics_path.is_file():
+        return []
+    entries: list[ReviewMetricsLogEntry] = []
+    with metrics_path.open("r", encoding="utf-8") as handle:
+        for raw_line in handle:
+            line = raw_line.strip()
+            if line:
+                entries.append(ReviewMetricsLogEntry.model_validate_json(line))
+    return entries

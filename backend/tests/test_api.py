@@ -8,7 +8,9 @@ from PIL import Image
 
 from app.config import get_settings
 from app.main import app, create_app
-from app.services import storage
+from app.pipeline.csv_exporter import export_document_csv
+from app.schemas import DocumentResponse
+from app.services import profile_loader, storage
 
 
 def _make_image_bytes(fmt: str = "JPEG", size: tuple[int, int] = (400, 300)) -> bytes:
@@ -241,9 +243,10 @@ def test_full_document_lifecycle_review_approve_and_export(
     export_resp = api_client.get(f"/api/documents/{job_id}/export")
     assert export_resp.status_code == 200
     assert export_resp.headers["content-type"].startswith("text/csv")
+    assert export_resp.headers.get("x-content-type-options") == "nosniff"
     disp = export_resp.headers["content-disposition"]
     assert "attachment" in disp
-    assert f"zootecnia_controle_semanal_v1_{job_id}_layout_papel.csv" in disp
+    assert 'filename="zootecnia_controle_semanal_v1_1_14-11-26_layout_papel.csv"' in disp
     assert export_resp.content.startswith(b"\xef\xbb\xbf")
 
     csv_text = export_resp.content.decode("utf-8-sig")
@@ -254,9 +257,11 @@ def test_full_document_lifecycle_review_approve_and_export(
     # Exportação tabular_tidy
     tidy_resp = api_client.get(f"/api/documents/{job_id}/export?mode=tabular_tidy")
     assert tidy_resp.status_code == 200
-    assert f"zootecnia_controle_semanal_v1_{job_id}_tabular_tidy.csv" in tidy_resp.headers[
-        "content-disposition"
-    ]
+    assert tidy_resp.headers.get("x-content-type-options") == "nosniff"
+    assert (
+        'filename="zootecnia_controle_semanal_v1_1_14-11-26_tabular_tidy.csv"'
+        in tidy_resp.headers["content-disposition"]
+    )
     assert tidy_resp.content.startswith(b"\xef\xbb\xbf")
     tidy_rows = list(csv.reader(StringIO(tidy_resp.content.decode("utf-8-sig")), delimiter=";"))
     assert tidy_rows[0] == [
@@ -276,6 +281,11 @@ def test_full_document_lifecycle_review_approve_and_export(
     approved = approve_resp.json()
     assert approved["status"] == "approved"
     assert approved["result"] is not None
+
+    # Exportação após approved continua permitida (200 OK)
+    export_approved = api_client.get(f"/api/documents/{job_id}/export?mode=tabular_tidy")
+    assert export_approved.status_code == 200
+    assert export_approved.content == tidy_resp.content
 
     # Edição bloqueada após aprovação (409 job_locked)
     locked_resp = api_client.patch(
@@ -556,6 +566,104 @@ def test_post_documents_large_jpeg_normalizes_to_max_2500(
         assert out_img.format == "JPEG"
         assert max(out_img.size) == 2500
         assert out_img.size == (2500, 1875)
+
+
+def test_export_route_sanitizes_edited_metadata_in_filename_and_matches_csv_exporter(
+    api_client: TestClient,
+) -> None:
+    create_resp = api_client.post(
+        "/api/documents",
+        files={"file": ("ficha.jpg", _make_jpeg_bytes((400, 300)), "image/jpeg")},
+        data={"profile_id": "zootecnia_controle_semanal_v1"},
+    )
+    assert create_resp.status_code == 202
+    job_id = create_resp.json()["job_id"]
+
+    patch_resp = api_client.patch(
+        f"/api/documents/{job_id}/cells/b1-meta-data_coleta",
+        json={"action": "edit", "value": "20/11/26"},
+    )
+    assert patch_resp.status_code == 200
+
+    status_body = api_client.get(f"/api/documents/{job_id}").json()
+    doc = DocumentResponse.model_validate(status_body["result"])
+    profile = profile_loader.load_profile("zootecnia_controle_semanal_v1")
+
+    export_resp = api_client.get(f"/api/documents/{job_id}/export?mode=tabular_tidy")
+    assert export_resp.status_code == 200
+    assert export_resp.headers.get("x-content-type-options") == "nosniff"
+    assert (
+        'filename="zootecnia_controle_semanal_v1_1_20-11-26_tabular_tidy.csv"'
+        in export_resp.headers["content-disposition"]
+    )
+    assert export_resp.content == export_document_csv(
+        doc, "tabular_tidy", profile=profile
+    )
+
+
+def test_approve_persists_review_metrics_and_get_review_metrics(
+    api_client: TestClient,
+) -> None:
+    create_a = api_client.post(
+        "/api/documents",
+        files={"file": ("a.jpg", _make_jpeg_bytes(), "image/jpeg")},
+        data={"profile_id": "zootecnia_controle_semanal_v1"},
+    )
+    job_a = create_a.json()["job_id"]
+
+    # Antes de aprovar: lista vazia
+    empty_metrics = api_client.get(f"/api/documents/{job_a}/review-metrics")
+    assert empty_metrics.status_code == 200
+    assert empty_metrics.json() == []
+
+    payload = {
+        "reviewer": "Operador",
+        "review_metrics": {
+            "review_started_at": "2026-12-02T12:10:00Z",
+            "review_finished_at": "2026-12-02T12:11:15Z",
+            "duration_ms": 75000,
+            "cells_flagged": 3,
+            "cells_confirmed": 2,
+            "cells_edited": 1,
+            "keyboard_actions": 6,
+            "mouse_actions": 1,
+            "keyboard_vs_mouse_ratio": 0.8571,
+        },
+    }
+    approve_resp = api_client.post(f"/api/documents/{job_a}/approve", json=payload)
+    assert approve_resp.status_code == 200
+    assert approve_resp.json()["status"] == "approved"
+
+    metrics_resp = api_client.get(f"/api/documents/{job_a}/review-metrics")
+    assert metrics_resp.status_code == 200
+    entries = metrics_resp.json()
+    assert len(entries) == 1
+    assert entries[0]["job_id"] == job_a
+    assert entries[0]["reviewer"] == "Operador"
+    assert entries[0]["review_started_at"] == "2026-12-02T12:10:00Z"
+    assert entries[0]["review_finished_at"] == "2026-12-02T12:11:15Z"
+    assert entries[0]["cells_flagged"] == 3
+    assert entries[0]["cells_confirmed"] == 2
+    assert entries[0]["cells_edited"] == 1
+    assert entries[0]["keyboard_vs_mouse_ratio"] == pytest.approx(0.8571)
+    assert api_client.get(f"/api/documents/{job_a}/corrections").json() == []
+
+    # Job sem review_metrics continua 200 no approve e [] em review-metrics
+    create_b = api_client.post(
+        "/api/documents",
+        files={"file": ("b.jpg", _make_jpeg_bytes(), "image/jpeg")},
+        data={"profile_id": "zootecnia_controle_semanal_v1"},
+    )
+    job_b = create_b.json()["job_id"]
+    assert api_client.post(f"/api/documents/{job_b}/approve").status_code == 200
+    assert api_client.get(f"/api/documents/{job_b}/review-metrics").json() == []
+
+    # Job inexistente -> 404
+    missing_resp = api_client.get("/api/documents/nao-existe/review-metrics")
+    assert missing_resp.status_code == 404
+    assert missing_resp.json()["code"] == "job_not_found"
+
+
 
 
 

@@ -15,6 +15,7 @@ from app.schemas import (
     DocumentResponse,
     ProcessingStats,
     Provenance,
+    ReviewMetrics,
     RowResult,
 )
 from app.services.storage import (
@@ -22,12 +23,14 @@ from app.services.storage import (
     JobNotFoundError,
     JobStateError,
     append_correction,
+    append_review_metrics,
     apply_cell_correction,
     create_job,
     get_input_image_path,
     get_job_force_rotation,
     get_job_status,
     list_corrections,
+    list_review_metrics,
     load_result,
     save_normalized_image,
     save_result,
@@ -493,4 +496,68 @@ def test_create_job_persists_force_rotation_and_save_normalized_image(tmp_path: 
     saved_path = save_normalized_image("job-norm-01", normalized_jpeg, data_dir=tmp_path)
     assert saved_path == tmp_path / "jobs" / "job-norm-01" / "input.jpg"
     assert saved_path.read_bytes() == normalized_jpeg
+
+
+def test_append_and_list_review_metrics_append_only_and_isolated(tmp_path: Path) -> None:
+    create_job(b"img", "generic_profile_v1", job_id="job-metrics-01", data_dir=tmp_path)
+    assert list_review_metrics("job-metrics-01", data_dir=tmp_path) == []
+
+    metrics_1 = ReviewMetrics(
+        review_started_at="2026-12-02T12:00:00Z",
+        review_finished_at="2026-12-02T12:01:30Z",
+        duration_ms=90000,
+        cells_flagged=4,
+        cells_confirmed=3,
+        cells_edited=1,
+        keyboard_actions=5,
+        mouse_actions=1,
+        keyboard_vs_mouse_ratio=0.8333,
+    )
+    entry_1 = append_review_metrics(
+        "job-metrics-01",
+        metrics_1,
+        reviewer="Mestrando",
+        timestamp="2026-12-02T12:01:30Z",
+        data_dir=tmp_path,
+    )
+    metrics_path = tmp_path / "jobs" / "job-metrics-01" / "review_metrics.jsonl"
+    assert metrics_path.is_file()
+    prefix_bytes = metrics_path.read_bytes()
+
+    metrics_2 = ReviewMetrics(
+        review_started_at="2026-12-02T12:02:00Z",
+        review_finished_at="2026-12-02T12:02:10Z",
+        duration_ms=10000,
+        cells_flagged=0,
+        cells_confirmed=0,
+        cells_edited=0,
+        keyboard_actions=0,
+        mouse_actions=0,
+        keyboard_vs_mouse_ratio=None,
+    )
+    entry_2 = append_review_metrics(
+        "job-metrics-01",
+        metrics_2,
+        timestamp="2026-12-02T12:02:10Z",
+        data_dir=tmp_path,
+    )
+
+    full_bytes = metrics_path.read_bytes()
+    assert full_bytes.startswith(prefix_bytes)
+    assert len(full_bytes) > len(prefix_bytes)
+
+    loaded = list_review_metrics("job-metrics-01", data_dir=tmp_path)
+    assert loaded == [entry_1, entry_2]
+    assert loaded[0].reviewer == "Mestrando"
+    assert loaded[0].keyboard_vs_mouse_ratio == pytest.approx(0.8333)
+    assert list_corrections("job-metrics-01", data_dir=tmp_path) == []
+
+    # Proteção contra path traversal / job ausente
+    with pytest.raises(ValueError):
+        append_review_metrics("../etc", metrics_1, data_dir=tmp_path)
+    with pytest.raises(ValueError):
+        list_review_metrics("../etc", data_dir=tmp_path)
+    with pytest.raises(JobNotFoundError):
+        list_review_metrics("job-inexistente", data_dir=tmp_path)
+
 

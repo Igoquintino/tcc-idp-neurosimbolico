@@ -105,6 +105,22 @@ class CorrectionLogEntry(BaseModel):
     confidence_before: float
     alerts_before: list[str]                    # rule_ids
 
+class ReviewMetrics(BaseModel):
+    review_started_at: str
+    review_finished_at: str
+    duration_ms: Optional[int] = Field(default=None, ge=0)
+    cells_flagged: int = Field(ge=0)
+    cells_confirmed: int = Field(ge=0)
+    cells_edited: int = Field(ge=0)
+    keyboard_actions: int = Field(default=0, ge=0)
+    mouse_actions: int = Field(default=0, ge=0)
+    keyboard_vs_mouse_ratio: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+
+class ReviewMetricsLogEntry(ReviewMetrics):
+    recorded_at: str
+    job_id: str
+    reviewer: Optional[str] = None
+
 class ProfileSummary(BaseModel):
     profile_id: str
     domain: str
