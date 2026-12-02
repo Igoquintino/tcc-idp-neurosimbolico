@@ -40,6 +40,22 @@ export function getProfile(profileId) {
   return requestJson(`/profiles/${encodeURIComponent(profileId)}`, { method: 'GET' });
 }
 
+export function validateProfile(profilePayload) {
+  return requestJson('/profiles/validate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(profilePayload),
+  });
+}
+
+export function createProfile(profilePayload) {
+  return requestJson('/profiles', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(profilePayload),
+  });
+}
+
 export function createJob({ file, profileId, forceRotation = null }) {
   const formData = new FormData();
   formData.append('file', file);
