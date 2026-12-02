@@ -257,11 +257,11 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T4.6 ✅ | `footer_notes` (OBS) lidas localmente | N1 | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-12 | — |
 | T4.7 ✅ | TF-IDF para OBS (P3) | N2 | 🛡️ INV-01, INV-02, INV-04, INV-05, INV-08, INV-12 | — |
 | **F5 — Jev** |||||
-| T5.1 | Cliente Decisions (`noul` por linha) | N2 | 🛡️ INV-07 | T3.8 |
-| T5.2 | Templates de pergunta do perfil | N1 | 🛡️ INV-04 | T5.1 |
-| T5.3 | Regra única de `needs_review` + `jev_calls` | N2 | 🛡️ INV-02 | T5.1 |
-| T5.4 | Experimento: recorte no `state` do Jev (P2) | N3 | 🛡️ INV-05 | T5.3 |
-| T5.5 | Falha no upstream → `jev_unavailable` | N1 | 🛡️ INV-03, INV-10 | T5.1 |
+| T5.1 ✅ | Cliente Decisions (`noul` por linha) | N2 | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-07, INV-09, INV-10, INV-11, INV-12 | T3.8 ✅ |
+| T5.2 | Templates de pergunta do perfil | N1 | 🛡️ INV-04 | T5.1 ✅ |
+| T5.3 ✅ | Regra única de `needs_review` + `jev_calls` | N2 | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-10, INV-12 | T5.1 ✅ |
+| T5.4 | Experimento: recorte no `state` do Jev (P2) | N3 | 🛡️ INV-05 | T5.3 ✅ |
+| T5.5 | Falha no upstream → `jev_unavailable` | N1 | 🛡️ INV-03, INV-10 | T5.1 ✅ |
 | **F6 — CSV** |||||
 | T6.1 ✅ | `layout_papel` e `tabular_tidy` com golden files | N2 | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-09, INV-12 | D7 ✅ |
 | T6.2 ✅ | Precedência `human_value ?? parsed_value` | N1 | 🛡️ INV-01 | — |
@@ -335,6 +335,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S24 | N2 | **T4.2, T4.4, T4.5** (`symbolic_filter.py`: regex/unidades só em `parsed_value`, regras de linha/faixa/Log #16 como `warning` via `rule_engine` e propagação local de metadados por bloco) | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-06, INV-10, INV-12 | T4.1 ✅, T2.8 ✅, S23 ✅ (concluída) |
 | S25 | N1 | **T4.3, T4.6** (`resolve_column_alias` reusando `header_matcher.py` + `extract_footer_notes` locais verbatim — **Fase F4 MVP 1 100% concluída: 6/6**; resta apenas P3 `T4.7`) | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-12 | T2.6 ✅, S24 ✅ (concluída) |
 | S26 | N2 | **T4.7** (`tfidf_notes.py` TF-IDF + cosseno em Python puro stdlib sem `sklearn`/`scipy` + `footer_notes_analysis` em `symbolic_filter.py` — **Fase F4 Camada Simbólica 100% concluída: 7/7 incluindo P3**) | 🛡️ INV-01, INV-02, INV-04, INV-05, INV-08, INV-12 | S25 ✅ (concluída) |
+| S27 | N2 | **T5.1, T5.3** (`review_rules.py` módulo folha sem ciclo de importação + `jev_decider.py` cliente OpenRouter Decisions `noul` por linha via `httpx`, 0 chamadas em linhas limpas, modo mock offline e regra única `needs_review`) | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-07, INV-09, INV-10, INV-11, INV-12 | T3.8 ✅, D6 ✅, S26 ✅ (concluída) |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
 ### 10.4 Protocolo de sinalização de invariantes 🛡️
