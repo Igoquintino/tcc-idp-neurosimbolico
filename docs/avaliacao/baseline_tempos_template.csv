@@ -1,0 +1,4 @@
+﻿ficha_id;metodo;duracao_s;total_celulas;erros_celulas;cer;f1;custo_usd;observacoes
+exemplo_001;manual;180,0;50;1;0,0050;0,9800;0,0000;exemplo ilustrativo anonimo
+exemplo_001;chatgpt;75,0;50;6;0,0850;0,8800;0,0200;exemplo ilustrativo anonimo
+exemplo_001;pipeline_hitl;32,0;50;0;0,0000;1,0000;0,0002;exemplo ilustrativo anonimo

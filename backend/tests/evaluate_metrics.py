@@ -54,6 +54,43 @@ class StageTimingSummary(BaseModel):
     total_ms: float = Field(ge=0.0)
 
 
+class BaselineMethodSummary(BaseModel):
+    """Estatísticas agregadas de um método na planilha de baseline (T8.5)."""
+
+    method: str
+    samples: int = Field(ge=0)
+    mean_duration_s: float = Field(ge=0.0)
+    total_duration_s: float = Field(ge=0.0)
+    mean_error_rate: float = Field(ge=0.0, le=1.0)
+    mean_cer: float | None = None
+    mean_f1: float | None = None
+    mean_cost_usd: float = Field(default=0.0, ge=0.0)
+
+
+class CostPricing(BaseModel):
+    """Parâmetros configuráveis de custo (Cloudflare Neurons + OpenRouter Jev 1.14) (T8.6 / INV-04)."""
+
+    neurons_per_vlm_call: float = Field(default=150.0, ge=0.0)
+    free_daily_neurons: float = Field(default=10000.0, gt=0.0)
+    usd_per_1k_neurons_overage: float = Field(default=0.011, ge=0.0)
+    usd_per_jev_call: float = Field(default=0.00005, ge=0.0)
+
+
+class CostSummary(BaseModel):
+    """Resumo agregado de consumo e custo por ficha (T8.6)."""
+
+    documents: int = Field(ge=0)
+    total_vlm_calls: int = Field(ge=0)
+    total_vlm_cells: int = Field(ge=0)
+    total_jev_calls: int = Field(ge=0)
+    mean_vlm_calls_per_doc: float = Field(ge=0.0)
+    mean_jev_calls_per_doc: float = Field(ge=0.0)
+    estimated_neurons_per_doc: float = Field(ge=0.0)
+    estimated_docs_per_free_day: float | None = None
+    estimated_jev_usd_per_doc: float = Field(ge=0.0)
+    estimated_total_usd_per_doc_overage: float = Field(ge=0.0)
+
+
 class EvaluationReport(BaseModel):
     """Relatório científico consolidado para o TCC / artigo CSBC 2027 (T8.2)."""
 
@@ -69,6 +106,7 @@ class EvaluationReport(BaseModel):
     overall_f1: float = Field(ge=0.0, le=1.0)
     by_column: dict[str, ColumnMetrics] = Field(default_factory=dict)
     timings_by_stage: dict[str, StageTimingSummary] = Field(default_factory=dict)
+    cost_summary: CostSummary | None = None
 
 
 def compute_safe_cer(references: Sequence[str], hypotheses: Sequence[str]) -> float:
@@ -132,6 +170,81 @@ def _score_bucket(
         recall=round(recall, 6),
         f1=round(f1, 6),
     )
+
+
+def compute_cost_summary(
+    pred_docs: Sequence[DocumentResponse],
+    *,
+    pricing: CostPricing | None = None,
+) -> CostSummary:
+    """Calcula consumo médio de Neurons (Cloudflare) e USD/ficha (OpenRouter Jev 1.14) (T8.6)."""
+    rates = pricing or CostPricing()
+    n_docs = len(pred_docs)
+    if n_docs == 0:
+        return CostSummary(
+            documents=0,
+            total_vlm_calls=0,
+            total_vlm_cells=0,
+            total_jev_calls=0,
+            mean_vlm_calls_per_doc=0.0,
+            mean_jev_calls_per_doc=0.0,
+            estimated_neurons_per_doc=0.0,
+            estimated_docs_per_free_day=None,
+            estimated_jev_usd_per_doc=0.0,
+            estimated_total_usd_per_doc_overage=0.0,
+        )
+
+    total_vlm_calls = sum(int(doc.stats.vlm_calls) for doc in pred_docs)
+    total_vlm_cells = sum(int(doc.stats.vlm_cells) for doc in pred_docs)
+    total_jev_calls = sum(int(doc.stats.jev_calls) for doc in pred_docs)
+
+    mean_vlm_calls = total_vlm_calls / n_docs
+    mean_jev_calls = total_jev_calls / n_docs
+    neurons_per_doc = mean_vlm_calls * rates.neurons_per_vlm_call
+    docs_free_day = (
+        round(rates.free_daily_neurons / neurons_per_doc, 2)
+        if neurons_per_doc > 0.0
+        else None
+    )
+    jev_usd_per_doc = mean_jev_calls * rates.usd_per_jev_call
+    overage_vlm_usd = (neurons_per_doc / 1000.0) * rates.usd_per_1k_neurons_overage
+    total_usd_overage = jev_usd_per_doc + overage_vlm_usd
+
+    return CostSummary(
+        documents=n_docs,
+        total_vlm_calls=total_vlm_calls,
+        total_vlm_cells=total_vlm_cells,
+        total_jev_calls=total_jev_calls,
+        mean_vlm_calls_per_doc=round(mean_vlm_calls, 4),
+        mean_jev_calls_per_doc=round(mean_jev_calls, 4),
+        estimated_neurons_per_doc=round(neurons_per_doc, 2),
+        estimated_docs_per_free_day=docs_free_day,
+        estimated_jev_usd_per_doc=round(jev_usd_per_doc, 6),
+        estimated_total_usd_per_doc_overage=round(total_usd_overage, 6),
+    )
+
+
+def format_cost_markdown(cost: CostSummary) -> str:
+    """Formata seção Markdown de custo operacional por ficha (T8.6)."""
+    free_cap = (
+        f"{cost.estimated_docs_per_free_day:.1f} fichas/dia"
+        if cost.estimated_docs_per_free_day is not None
+        else "ilimitado (0 chamadas VLM)"
+    )
+    lines = [
+        "### Custo por Ficha (T8.6)",
+        "",
+        "| Métrica | Valor |",
+        "|---------|------:|",
+        f"| Fichas avaliadas | {cost.documents} |",
+        f"| Chamadas VLM (`vlm_calls`/ficha) | {cost.mean_vlm_calls_per_doc:.2f} (total {cost.total_vlm_calls}, {cost.total_vlm_cells} células) |",
+        f"| Neurons estimados / ficha (Cloudflare) | {cost.estimated_neurons_per_doc:.1f} |",
+        f"| Capacidade no tier gratuito (10k Neurons/dia) | {free_cap} |",
+        f"| Chamadas Jev (`jev_calls`/ficha) | {cost.mean_jev_calls_per_doc:.2f} (total {cost.total_jev_calls}) |",
+        f"| Custo Jev / ficha (OpenRouter USD) | ${cost.estimated_jev_usd_per_doc:.5f} |",
+        f"| Custo total / ficha (se exceder tier gratuito) | ${cost.estimated_total_usd_per_doc_overage:.5f} |",
+    ]
+    return "\n".join(lines)
 
 
 def evaluate_datasets(
@@ -202,6 +315,9 @@ def evaluate_datasets(
             total_ms=round(total_ms, 2),
         )
 
+    evaluated_pred_docs = [pred_docs[doc_id] for doc_id in common_ids]
+    cost_summary = compute_cost_summary(evaluated_pred_docs)
+
     return EvaluationReport(
         documents_evaluated=len(common_ids),
         total_cells=overall.total_cells,
@@ -215,6 +331,7 @@ def evaluate_datasets(
         overall_f1=overall.f1,
         by_column=by_column,
         timings_by_stage=timings_by_stage,
+        cost_summary=cost_summary,
     )
 
 
@@ -285,6 +402,10 @@ def format_report_markdown(report: EvaluationReport) -> str:
             lines.append(
                 f"| `{stage}` | {t.samples} | {t.mean_ms:.2f} | {t.min_ms:.2f} | {t.max_ms:.2f} |"
             )
+
+    if report.cost_summary is not None:
+        lines.extend(["", format_cost_markdown(report.cost_summary)])
+
     return "\n".join(lines)
 
 
@@ -390,6 +511,95 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         print(rendered, end="")
     return 0
+
+
+def _parse_ptbr_float(raw: str | None) -> float | None:
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    return float(cleaned.replace(",", "."))
+
+
+def summarize_baseline_csv(
+    path: Path,
+    *,
+    delimiter: str = ";",
+) -> dict[str, BaselineMethodSummary]:
+    """Lê a planilha de baseline (UTF-8/BOM, `;`, decimal `,` ou `.`) e agrega por método (T8.5)."""
+    raw_text = path.read_text(encoding="utf-8-sig")
+    reader = csv.DictReader(io.StringIO(raw_text), delimiter=delimiter)
+    grouped: dict[str, list[dict[str, str]]] = defaultdict(list)
+
+    for row in reader:
+        ficha_id = str(row.get("ficha_id") or "").strip()
+        method = str(row.get("metodo") or "").strip()
+        if not ficha_id or ficha_id.startswith("#") or not method:
+            continue
+        grouped[method].append(row)
+
+    summaries: dict[str, BaselineMethodSummary] = {}
+    for method, rows in grouped.items():
+        durations: list[float] = []
+        error_rates: list[float] = []
+        cers: list[float] = []
+        f1s: list[float] = []
+        costs: list[float] = []
+
+        for row in rows:
+            dur = _parse_ptbr_float(row.get("duracao_s"))
+            if dur is not None:
+                durations.append(dur)
+
+            total_cells = _parse_ptbr_float(row.get("total_celulas"))
+            err_cells = _parse_ptbr_float(row.get("erros_celulas"))
+            if total_cells is not None and total_cells > 0 and err_cells is not None:
+                error_rates.append(err_cells / total_cells)
+
+            cer_val = _parse_ptbr_float(row.get("cer"))
+            if cer_val is not None:
+                cers.append(cer_val)
+
+            f1_val = _parse_ptbr_float(row.get("f1"))
+            if f1_val is not None:
+                f1s.append(f1_val)
+
+            cost_val = _parse_ptbr_float(row.get("custo_usd"))
+            costs.append(cost_val if cost_val is not None else 0.0)
+
+        n = len(rows)
+        total_dur = sum(durations)
+        summaries[method] = BaselineMethodSummary(
+            method=method,
+            samples=n,
+            mean_duration_s=round(total_dur / len(durations), 4) if durations else 0.0,
+            total_duration_s=round(total_dur, 4),
+            mean_error_rate=round(sum(error_rates) / len(error_rates), 4) if error_rates else 0.0,
+            mean_cer=round(sum(cers) / len(cers), 4) if cers else None,
+            mean_f1=round(sum(f1s) / len(f1s), 4) if f1s else None,
+            mean_cost_usd=round(sum(costs) / len(costs), 6) if costs else 0.0,
+        )
+
+    return summaries
+
+
+def format_baseline_markdown(summary: Mapping[str, BaselineMethodSummary]) -> str:
+    """Formata tabela Markdown comparativa de baseline operacional (T8.5)."""
+    lines = [
+        "## Baseline Comparativo — Manual + ChatGPT vs. Pipeline (T8.5)",
+        "",
+        "| Método | Fichas | Tempo médio (s) | Taxa erro média | CER médio | F1 médio | Custo médio (USD) |",
+        "|--------|-------:|----------------:|----------------:|----------:|---------:|------------------:|",
+    ]
+    for method, m in summary.items():
+        cer_str = f"{m.mean_cer:.4f}" if m.mean_cer is not None else "—"
+        f1_str = f"{m.mean_f1:.4f}" if m.mean_f1 is not None else "—"
+        lines.append(
+            f"| `{method}` | {m.samples} | {m.mean_duration_s:.1f} | "
+            f"{m.mean_error_rate:.2%} | {cer_str} | {f1_str} | ${m.mean_cost_usd:.5f} |"
+        )
+    return "\n".join(lines)
 
 
 if __name__ == "__main__":

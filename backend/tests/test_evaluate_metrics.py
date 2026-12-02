@@ -20,15 +20,22 @@ from app.schemas import (
     RowResult,
 )
 from tests.evaluate_metrics import (
+    BaselineMethodSummary,
     ColumnMetrics,
+    CostPricing,
+    CostSummary,
     EvaluationReport,
     StageTimingSummary,
+    compute_cost_summary,
     compute_safe_cer,
     evaluate_datasets,
     evaluate_document_pair,
+    format_baseline_markdown,
+    format_cost_markdown,
     format_report_csv,
     format_report_markdown,
     load_documents_from_path,
+    summarize_baseline_csv,
 )
 from tests.ground_truth import (
     DEFAULT_GROUND_TRUTH_DIR,
@@ -463,4 +470,120 @@ def test_evaluation_modules_are_domain_agnostic_and_safe_ast_t8_2() -> None:
             assert re.search(rf"\b{re.escape(term)}\b", lowered) is None, (
                 f"Termo de domínio {term!r} encontrado em {filename}"
             )
+
+
+def test_baseline_template_and_summarize_baseline_csv_t8_5(tmp_path: Path) -> None:
+    """T8.5 / INV-05: Template CSV pt-BR com BOM, sem PII, e summarize_baseline_csv preciso."""
+    repo_root = Path(__file__).resolve().parents[2]
+    template_path = repo_root / "docs" / "avaliacao" / "baseline_tempos_template.csv"
+    protocol_path = repo_root / "docs" / "avaliacao" / "baseline_manual_chatgpt.md"
+    assert template_path.is_file(), f"Template ausente: {template_path}"
+    assert protocol_path.is_file(), f"Protocolo ausente: {protocol_path}"
+
+    raw_bytes = template_path.read_bytes()
+    assert raw_bytes.startswith(b"\xef\xbb\xbf")
+    text = raw_bytes.decode("utf-8-sig")
+    assert text.splitlines()[0] == (
+        "ficha_id;metodo;duracao_s;total_celulas;erros_celulas;cer;f1;custo_usd;observacoes"
+    )
+    assert "@" not in text
+    assert "/home/" not in text
+
+    # Verifica agregação sobre template oficial
+    template_summary = summarize_baseline_csv(template_path)
+    assert set(template_summary.keys()) == {"manual", "chatgpt", "pipeline_hitl"}
+
+    # Verifica cálculo exato com vírgula decimal pt-BR e linhas ignoradas (#)
+    csv_sample = tmp_path / "baseline.csv"
+    csv_sample.write_text(
+        "\ufeff"
+        "ficha_id;metodo;duracao_s;total_celulas;erros_celulas;cer;f1;custo_usd;observacoes\n"
+        "# linha comentada\n"
+        "ficha_001;manual;120,0;100;2;0,0100;0,9800;0,0000;digitacao manual\n"
+        "ficha_002;manual;140,0;100;4;0,0300;0,9600;0,0000;fadiga\n"
+        "ficha_001;chatgpt;45,0;100;10;0,1200;0,8800;0,0200;deslocou coluna\n",
+        encoding="utf-8",
+    )
+    summary = summarize_baseline_csv(csv_sample)
+    manual = summary["manual"]
+    assert isinstance(manual, BaselineMethodSummary)
+    assert manual.samples == 2
+    assert manual.mean_duration_s == pytest.approx(130.0)
+    assert manual.total_duration_s == pytest.approx(260.0)
+    assert manual.mean_error_rate == pytest.approx(0.03)
+    assert manual.mean_cer == pytest.approx(0.02)
+    assert manual.mean_f1 == pytest.approx(0.97)
+    assert manual.mean_cost_usd == pytest.approx(0.0)
+
+    chatgpt = summary["chatgpt"]
+    assert chatgpt.samples == 1
+    assert chatgpt.mean_duration_s == pytest.approx(45.0)
+    assert chatgpt.mean_error_rate == pytest.approx(0.10)
+    assert chatgpt.mean_cost_usd == pytest.approx(0.02)
+
+    md = format_baseline_markdown(summary)
+    assert "manual" in md
+    assert "chatgpt" in md
+    assert "130.0" in md or "130,0" in md or "130" in md
+
+
+def test_cost_summary_per_document_and_markdown_section_t8_6() -> None:
+    """T8.6 / INV-01: Calcula custo por ficha (Neurons + OpenRouter Jev) e integra no relatório."""
+    empty_cost = compute_cost_summary([])
+    assert isinstance(empty_cost, CostSummary)
+    assert empty_cost.documents == 0
+    assert empty_cost.estimated_neurons_per_doc == 0.0
+    assert empty_cost.estimated_docs_per_free_day is None
+    assert empty_cost.estimated_jev_usd_per_doc == 0.0
+
+    # Caso com vlm_calls=0 -> estimated_docs_per_free_day is None
+    doc_zero_vlm = _make_doc(job_id="pred_zero")
+    doc_zero_vlm.stats.vlm_calls = 0
+    doc_zero_vlm.stats.jev_calls = 2
+    zero_vlm_cost = compute_cost_summary([doc_zero_vlm])
+    assert zero_vlm_cost.estimated_neurons_per_doc == 0.0
+    assert zero_vlm_cost.estimated_docs_per_free_day is None
+    assert zero_vlm_cost.estimated_jev_usd_per_doc == pytest.approx(0.0001)
+
+    # Caso com vlm_calls=2, vlm_cells=6, jev_calls=3
+    doc_1 = _make_doc(job_id="pred_1")
+    doc_1.stats.vlm_calls = 2
+    doc_1.stats.vlm_cells = 6
+    doc_1.stats.jev_calls = 3
+    snapshot = doc_1.model_dump()
+
+    pricing = CostPricing(
+        neurons_per_vlm_call=150.0,
+        free_daily_neurons=10000.0,
+        usd_per_1k_neurons_overage=0.011,
+        usd_per_jev_call=0.00005,
+    )
+    cost = compute_cost_summary([doc_1], pricing=pricing)
+    assert doc_1.model_dump() == snapshot
+    assert cost.documents == 1
+    assert cost.total_vlm_calls == 2
+    assert cost.total_vlm_cells == 6
+    assert cost.total_jev_calls == 3
+    assert cost.mean_vlm_calls_per_doc == pytest.approx(2.0)
+    assert cost.mean_jev_calls_per_doc == pytest.approx(3.0)
+    assert cost.estimated_neurons_per_doc == pytest.approx(300.0)
+    assert cost.estimated_docs_per_free_day == pytest.approx(10000.0 / 300.0, rel=1e-3)
+    assert cost.estimated_jev_usd_per_doc == pytest.approx(0.00015)
+    assert cost.estimated_total_usd_per_doc_overage == pytest.approx(
+        0.00015 + (300.0 / 1000.0) * 0.011
+    )
+
+    # Integração automática em evaluate_datasets + format_report_markdown + JSON
+    gt_doc = _make_doc(job_id="pred_1")
+    report = evaluate_datasets({"pred_1": gt_doc}, {"pred_1": doc_1})
+    assert report.cost_summary is not None
+    assert report.cost_summary.total_vlm_calls == 2
+    assert report.cost_summary.total_jev_calls == 3
+
+    md = format_report_markdown(report)
+    assert "Custo por Ficha (T8.6)" in md
+    assert "Neurons" in md
+    assert "USD" in md
+    assert "Custo por Ficha" in format_cost_markdown(cost)
+
 
