@@ -1,9 +1,11 @@
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional
+from typing import Literal
 
 from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+AppEnv = Literal["development", "test", "production"]
 
 _SECRET_PLACEHOLDERS = frozenset(
     {
@@ -14,7 +16,7 @@ _SECRET_PLACEHOLDERS = frozenset(
 )
 
 
-def _is_missing_or_placeholder(value: Optional[SecretStr]) -> bool:
+def _is_missing_or_placeholder(value: SecretStr | None) -> bool:
     if value is None:
         return True
     raw = value.get_secret_value().strip()
@@ -31,6 +33,7 @@ class Settings(BaseSettings):
     )
 
     # --- Execução ---
+    APP_ENV: AppEnv = "development"
     MOCK_EXTERNAL_APIS: bool = True
     APP_VERSION: str = "0.1.0"
     LOG_LEVEL: str = "INFO"
@@ -38,17 +41,18 @@ class Settings(BaseSettings):
     MAX_UPLOAD_MB: int = 15
     DATA_DIR: Path = Path("/app/data")
     MODELS_DIR: Path = Path("/app/models")
-    PROFILES_DIR: Optional[Path] = None
+    PROFILES_DIR: Path | None = None
+    FIXTURES_DIR: Path | None = None
 
     # --- Jev 1.14 via OpenRouter ---
-    OPENROUTER_API_KEY: Optional[SecretStr] = None
+    OPENROUTER_API_KEY: SecretStr | None = None
     OPENROUTER_DECISIONS_URL: str = "https://openrouter.ai/api/alpha/decisions"
     JEV_MODEL_ID: str = "typesafe/jev-1.14"
     JEV_TIMEOUT_S: int = 30
 
     # --- Gemma 4 via Cloudflare Workers AI ---
-    CLOUDFLARE_ACCOUNT_ID: Optional[SecretStr] = None
-    CLOUDFLARE_API_TOKEN: Optional[SecretStr] = None
+    CLOUDFLARE_ACCOUNT_ID: SecretStr | None = None
+    CLOUDFLARE_API_TOKEN: SecretStr | None = None
     CLOUDFLARE_VLM_MODEL: str = "@cf/google/gemma-4-26b-a4b-it"
     VLM_TEMPERATURE: float = 0.0
     VLM_SEED: int = 42
@@ -73,10 +77,27 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> list[str]:
-        return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+        origins: list[str] = []
+        for raw_origin in self.CORS_ORIGINS.split(","):
+            cleaned = raw_origin.strip().rstrip("/")
+            if cleaned:
+                origins.append(cleaned)
+        return origins
 
     @model_validator(mode="after")
-    def _validate_external_credentials(self) -> "Settings":
+    def _validate_production_and_credentials(self) -> "Settings":
+        if self.APP_ENV == "production":
+            if "MOCK_EXTERNAL_APIS" not in self.model_fields_set:
+                raise ValueError(
+                    "APP_ENV=production exige definição explícita de MOCK_EXTERNAL_APIS "
+                    "('false' em produção real ou 'true' apenas para homologação controlada)."
+                )
+            origins = self.cors_origins_list
+            if not origins or any(origin == "*" for origin in origins):
+                raise ValueError(
+                    "APP_ENV=production exige CORS_ORIGINS explícito e sem wildcard ('*')."
+                )
+
         if self.MOCK_EXTERNAL_APIS:
             return self
 

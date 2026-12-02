@@ -8,10 +8,14 @@ services:
       - "8000:8000"
     env_file:
       - .env
+    environment:
+      - APP_ENV=development
     volumes:
       - ./backend/app:/app/app
       - ./backend/profiles:/app/profiles
+      - ./backend/data:/app/data
       - ./backend/tests:/app/tests
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     mem_limit: 512m
     restart: unless-stopped
 
@@ -21,9 +25,17 @@ services:
     working_dir: /app
     ports:
       - "5173:5173"
+    environment:
+      - VITE_API_PROXY_TARGET=http://backend:8000
     volumes:
       - ./frontend:/app
-    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+      - frontend_node_modules:/app/node_modules
+    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0"
+    depends_on:
+      backend:
+        condition: service_healthy
     profiles:
       - full
-      
+
+volumes:
+  frontend_node_modules:

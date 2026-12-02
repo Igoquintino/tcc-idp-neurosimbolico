@@ -1,4 +1,13 @@
-const API_BASE = '/api';
+export function resolveApiBase(rawBase) {
+  const cleaned =
+    typeof rawBase === 'string' ? rawBase.trim().replace(/\/+$/, '') : '';
+  if (!cleaned) {
+    return '/api';
+  }
+  return cleaned.endsWith('/api') ? cleaned : `${cleaned}/api`;
+}
+
+const API_BASE = resolveApiBase(import.meta.env.VITE_API_BASE_URL);
 
 export class ApiClientError extends Error {
   constructor({ status, code = 'api_error', message = 'Erro na requisição.', details = null }) {

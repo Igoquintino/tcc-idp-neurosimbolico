@@ -1,0 +1,17 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: tcc-idp-backend-prod
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - APP_ENV=production
+      - OMP_NUM_THREADS=1
+    volumes:
+      - ./backend/data:/app/data
+    mem_limit: 512m
+    restart: unless-stopped

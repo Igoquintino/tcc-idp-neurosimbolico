@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Literal
+
+from app.config import get_settings
 
 FixtureCategory = Literal["vlm", "jev"]
 
@@ -15,7 +17,7 @@ class FixtureNotFoundError(FileNotFoundError):
 def _resolve_fixture_path(
     category: FixtureCategory,
     name: str,
-    fixtures_dir: Optional[Path] = None,
+    fixtures_dir: Path | None = None,
 ) -> Path:
     if category not in _VALID_CATEGORIES:
         raise ValueError(
@@ -27,7 +29,8 @@ def _resolve_fixture_path(
         raise ValueError(f"Nome de fixture inválido (caminho não permitido): {name!r}")
 
     filename = name if name.endswith(".json") else f"{name}.json"
-    base_dir = (fixtures_dir or DEFAULT_FIXTURES_DIR).resolve()
+    configured_dir = get_settings().FIXTURES_DIR
+    base_dir = (fixtures_dir or configured_dir or DEFAULT_FIXTURES_DIR).resolve()
     category_dir = (base_dir / category).resolve()
     target = (category_dir / filename).resolve()
 
@@ -40,7 +43,7 @@ def load_fixture(
     category: FixtureCategory,
     name: str,
     *,
-    fixtures_dir: Optional[Path] = None,
+    fixtures_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Carrega uma fixture JSON local de `tests/fixtures/{vlm,jev}/` sem usar rede."""
     path = _resolve_fixture_path(category, name, fixtures_dir=fixtures_dir)
@@ -52,14 +55,14 @@ def load_fixture(
 
 
 def load_vlm_fixture(
-    name: str, *, fixtures_dir: Optional[Path] = None
+    name: str, *, fixtures_dir: Path | None = None
 ) -> dict[str, Any]:
     """Carrega uma fixture de resposta VLM (`vlm_tally`)."""
     return load_fixture("vlm", name, fixtures_dir=fixtures_dir)
 
 
 def load_jev_fixture(
-    name: str, *, fixtures_dir: Optional[Path] = None
+    name: str, *, fixtures_dir: Path | None = None
 ) -> dict[str, Any]:
     """Carrega uma fixture de resposta Jev (`decisions`)."""
     return load_fixture("jev", name, fixtures_dir=fixtures_dir)

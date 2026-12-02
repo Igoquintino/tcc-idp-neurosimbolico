@@ -432,9 +432,12 @@ def test_no_secrets_or_dotenv_access_in_download_script_or_manifest() -> None:
 
 
 def test_dockerfile_builds_model_layer_without_tests() -> None:
-    """Dockerfile restaura opencv-python-headless, valida imports e copia manifest para /app/models."""
+    """Dockerfile instala fecho lockfile com opencv-python-headless, valida imports e copia manifest para /app/models."""
     dockerfile_text = (BACKEND_DIR / "Dockerfile").read_text(encoding="utf-8")
-    assert "pip install --no-cache-dir --force-reinstall --no-deps opencv-python-headless==5.1.0.95" in dockerfile_text
+    lock_text = (BACKEND_DIR / "requirements.lock.txt").read_text(encoding="utf-8")
+    assert "pip install --no-cache-dir --no-deps -r requirements.lock.txt" in dockerfile_text
+    assert "opencv-python-headless==5.1.0.95" in lock_text
+    assert "\nopencv-python==" not in f"\n{lock_text}"
     assert 'python -c "import cv2, onnxruntime, rapidocr_onnxruntime"' in dockerfile_text
     assert "COPY models/manifest.json /app/models/manifest.json" in dockerfile_text
     assert (
