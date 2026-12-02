@@ -14,6 +14,12 @@ from typing import TYPE_CHECKING, Any
 
 import jiwer
 from pydantic import BaseModel, Field
+from tests.calibration_metrics import (
+    CalibrationReport,
+    evaluate_calibration,
+    format_calibration_markdown,
+    save_reliability_diagram_svg,
+)
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -107,6 +113,7 @@ class EvaluationReport(BaseModel):
     by_column: dict[str, ColumnMetrics] = Field(default_factory=dict)
     timings_by_stage: dict[str, StageTimingSummary] = Field(default_factory=dict)
     cost_summary: CostSummary | None = None
+    calibration: CalibrationReport | None = None
 
 
 def compute_safe_cer(references: Sequence[str], hypotheses: Sequence[str]) -> float:
@@ -252,6 +259,7 @@ def evaluate_datasets(
     pred_docs: Mapping[str, DocumentResponse],
     *,
     include_metadata: bool = True,
+    calibration_bins: int = 10,
 ) -> EvaluationReport:
     """Avalia conjuntos alinhados de ground truth vs predições do pipeline (INV-01/03/04)."""
     _ensure_backend_on_path()
@@ -317,6 +325,12 @@ def evaluate_datasets(
 
     evaluated_pred_docs = [pred_docs[doc_id] for doc_id in common_ids]
     cost_summary = compute_cost_summary(evaluated_pred_docs)
+    calibration = evaluate_calibration(
+        gt_docs,
+        pred_docs,
+        include_metadata=include_metadata,
+        n_bins=calibration_bins,
+    )
 
     return EvaluationReport(
         documents_evaluated=len(common_ids),
@@ -332,6 +346,7 @@ def evaluate_datasets(
         by_column=by_column,
         timings_by_stage=timings_by_stage,
         cost_summary=cost_summary,
+        calibration=calibration,
     )
 
 
@@ -340,6 +355,7 @@ def evaluate_document_pair(
     pred_doc: DocumentResponse,
     *,
     include_metadata: bool = True,
+    calibration_bins: int = 10,
 ) -> EvaluationReport:
     """Atalho para avaliar um único par `(ground_truth, prediction)`."""
     doc_key = gt_doc.job_id
@@ -347,6 +363,7 @@ def evaluate_document_pair(
         {doc_key: gt_doc},
         {doc_key: pred_doc},
         include_metadata=include_metadata,
+        calibration_bins=calibration_bins,
     )
 
 
@@ -405,6 +422,9 @@ def format_report_markdown(report: EvaluationReport) -> str:
 
     if report.cost_summary is not None:
         lines.extend(["", format_cost_markdown(report.cost_summary)])
+
+    if report.calibration is not None:
+        lines.extend(["", format_calibration_markdown(report.calibration)])
 
     return "\n".join(lines)
 
@@ -486,17 +506,43 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Ignora `metadata_cells` na comparação.",
     )
+    parser.add_argument(
+        "--reliability-svg",
+        type=Path,
+        default=None,
+        help="Opcional: grava o gráfico SVG do diagrama de confiabilidade (T8.3).",
+    )
+    parser.add_argument(
+        "--calibration-bins",
+        type=int,
+        default=10,
+        help="Número de bins para ECE/diagrama de confiabilidade (padrão: 10).",
+    )
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     include_metadata = not bool(args.no_metadata)
+    cal_bins = max(1, int(args.calibration_bins))
     if args.gt.is_file() and args.pred.is_file():
         gt_doc = load_ground_truth_file(args.gt)
         pred_doc = load_ground_truth_file(args.pred)
-        report = evaluate_document_pair(gt_doc, pred_doc, include_metadata=include_metadata)
+        report = evaluate_document_pair(
+            gt_doc,
+            pred_doc,
+            include_metadata=include_metadata,
+            calibration_bins=cal_bins,
+        )
     else:
         gt_docs = load_documents_from_path(args.gt)
         pred_docs = load_documents_from_path(args.pred)
-        report = evaluate_datasets(gt_docs, pred_docs, include_metadata=include_metadata)
+        report = evaluate_datasets(
+            gt_docs,
+            pred_docs,
+            include_metadata=include_metadata,
+            calibration_bins=cal_bins,
+        )
+
+    if args.reliability_svg is not None and report.calibration is not None:
+        save_reliability_diagram_svg(report.calibration, args.reliability_svg)
 
     if args.format == "csv":
         rendered = format_report_csv(report)
