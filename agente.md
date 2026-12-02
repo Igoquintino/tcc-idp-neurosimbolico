@@ -251,10 +251,10 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | **F4 — Simbólica** |||||
 | T4.1 ✅ | `rule_engine.py` (AST *whitelist*) | N3 | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-06, INV-10, INV-12 | T1.3 ✅ |
 | T4.2 ✅ | Regex + sanitizador só em `parsed_value` | N2 | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-10, INV-12 | — |
-| T4.3 | Jaro-Winkler para cabeçalhos e aliases | N1 | 🛡️ INV-04 | T2.6 |
+| T4.3 ✅ | Jaro-Winkler para cabeçalhos e aliases | N1 | 🛡️ INV-04, INV-12 | T2.6 ✅ |
 | T4.4 ✅ | Regras de linha e de faixa (só `warning`) | N2 | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-06, INV-10, INV-12 | T4.1 ✅ |
 | T4.5 ✅ | Propagação de metadados de bloco | N2 | 🛡️ INV-01, INV-03, INV-04, INV-05, INV-10, INV-12 | T2.8 ✅ |
-| T4.6 | `footer_notes` (OBS) lidas localmente | N1 | 🛡️ INV-02, INV-05 | — |
+| T4.6 ✅ | `footer_notes` (OBS) lidas localmente | N1 | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-12 | — |
 | T4.7 | TF-IDF para OBS (P3) | N2 | 🛡️ INV-08 | — |
 | **F5 — Jev** |||||
 | T5.1 | Cliente Decisions (`noul` por linha) | N2 | 🛡️ INV-07 | T3.8 |
@@ -333,6 +333,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S22 | N1 | **T6.3, T7.8, T7.10, T9.5** (**Fase F6 CSV 100% concluída: 3/3**; **Fase F7 MVP 1 100% concluída: 10/10**; `pipeline_tcc.md` atualizado com D1–D7 e 4 hashes ONNX) | 🛡️ INV-01, INV-02, INV-04, INV-05, INV-09, INV-11, INV-12 | S21 ✅, D1–D7 ✅ (concluída) |
 | S23 | N3 | **T7.11** (Editor visual de perfis em `/perfis` + `POST /api/profiles/validate` + `POST /api/profiles` — **Fase F7 Frontend 100% concluída: 11/11 incluindo P3**) | 🛡️ INV-02, INV-04, INV-05, INV-06, INV-09, INV-11, INV-12 | T1.3 ✅, S22 ✅ (concluída) |
 | S24 | N2 | **T4.2, T4.4, T4.5** (`symbolic_filter.py`: regex/unidades só em `parsed_value`, regras de linha/faixa/Log #16 como `warning` via `rule_engine` e propagação local de metadados por bloco) | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-06, INV-10, INV-12 | T4.1 ✅, T2.8 ✅, S23 ✅ (concluída) |
+| S25 | N1 | **T4.3, T4.6** (`resolve_column_alias` reusando `header_matcher.py` + `extract_footer_notes` locais verbatim — **Fase F4 MVP 1 100% concluída: 6/6**; resta apenas P3 `T4.7`) | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-12 | T2.6 ✅, S24 ✅ (concluída) |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
 ### 10.4 Protocolo de sinalização de invariantes 🛡️
