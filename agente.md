@@ -279,12 +279,12 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T7.10 ✅ | Eventos de tempo de revisão | N1 | 🛡️ INV-01, INV-04, INV-05, INV-11, INV-12 | T7.6 ✅ |
 | T7.11 ✅ | Editor visual de perfis (P3) | N3 | 🛡️ INV-02, INV-04, INV-05, INV-06, INV-09, INV-11, INV-12 | T1.3 ✅ |
 | **F8 — Avaliação** |||||
-| T8.1 | Protocolo de ground truth (≥ 20 fichas) | N2 | 🛡️ INV-05 | T1.5 |
-| T8.2 | `evaluate_metrics.py` (CER, F1) | N2 | — | T8.1 |
-| T8.3 | Calibração (ECE/Brier) | N3 | — | T8.2, T5.3 |
-| T8.4 | *Ablation* | N3 | 🛡️ INV-09 | T8.2 |
+| T8.1 ✅ | Protocolo de ground truth (≥ 20 fichas) | N2 | 🛡️ INV-01, INV-03, INV-04, INV-05, INV-07, INV-12 | T1.5 ✅ |
+| T8.2 ✅ | `evaluate_metrics.py` (CER, F1) | N2 | 🛡️ INV-01, INV-03, INV-04, INV-07, INV-08, INV-12 | T8.1 ✅ |
+| T8.3 | Calibração (ECE/Brier) | N3 | — | T8.2 ✅, T5.3 ✅ |
+| T8.4 | *Ablation* | N3 | 🛡️ INV-09 | T8.2 ✅ |
 | T8.5 | Baseline manual + ChatGPT | N1 | — | — |
-| T8.6 | Custo por ficha | N1 | — | T8.2 |
+| T8.6 | Custo por ficha | N1 | — | T8.2 ✅ |
 | **F9 — Deploy** |||||
 | T9.1 | Dockerfile/compose de produção + lock | N2 | 🛡️ INV-08, INV-09, INV-11 | T0.3 ✅ |
 | T9.2 | Host gratuito + CORS | N2 | 🛡️ INV-11 | T9.1 |
@@ -338,6 +338,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S27 | N2 | **T5.1, T5.3** (`review_rules.py` módulo folha sem ciclo de importação + `jev_decider.py` cliente OpenRouter Decisions `noul` por linha via `httpx`, 0 chamadas em linhas limpas, modo mock offline e regra única `needs_review`) | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-07, INV-09, INV-10, INV-11, INV-12 | T3.8 ✅, D6 ✅, S26 ✅ (concluída) |
 | S28 | N1 | **T5.2, T5.5, T9.3** (templates `profile.jev.question_templates` com renderização segura + alerta consolidado/continuidade `jev_unavailable` — **Fase F5 MVP 1 100% concluída: 4/4 e MVP 1 F0–F7 100%** + CI GitHub Actions em modo mock) | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-06, INV-10, INV-11, INV-12 | T5.1 ✅, S27 ✅ (concluída) |
 | S29 | N3 | **T5.4** (`jev.include_cell_crops` opt-in LGPD-safe + `experiment_jev_crops.py` Brier/ECE `512×512 px` + **Log #37** reavaliando Log #04 com evidência empírica real — **Fase F5 Jev 1.14 100% concluída: 5/5 incluindo P2**) | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-07, INV-08, INV-09, INV-11, INV-12 | T5.3 ✅, S28 ✅ (concluída) |
+| S30 | N2 | **T8.1, T8.2** (protocolo *ground truth* LGPD + `ground_truth.py` com bloqueio PII e Cohen's Kappa + `evaluate_metrics.py` preenchido no local congelado com CER `jiwer`, TEC, Precisão/Revocação/F1, `timings_ms` e CLI Markdown/CSV/JSON) | 🛡️ INV-01, INV-03, INV-04, INV-05, INV-07, INV-08, INV-12 | T1.5 ✅, S29 ✅ (concluída) |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
 ### 10.4 Protocolo de sinalização de invariantes 🛡️
