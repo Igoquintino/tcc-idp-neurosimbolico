@@ -139,17 +139,17 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 
 ---
 
-## 6. Decisões da auditoria (Log #31+; pendentes a fechar com o orientador)
+## 6. Decisões da auditoria (Log #31+; D1–D7 100% fechadas)
 
 | ID | Decisão | Status | Resolução / Recomendação da auditoria |
 |----|---------|--------|---------------------------------------|
 | D1 | Runtime de OCR local | ✅ Fechada (Log #32) | Adotado **`rapidocr-onnxruntime`** (`det`, `cls` e `rec` em ONNX, sem dependência do `paddlepaddle`) |
 | D2 | PP-StructureV3 (depende do PaddlePaddle, que o Log #14 proíbe) | ✅ Fechada (Log #34) | Removido `PP-StructureV3`; adotado **OpenCV puro + classificador de orientação ONNX** (`PP-LCNet_x1_0_doc_ori.onnx` via `onnxruntime` + fallback 0/90/180/270 schema-driven) |
-| D3 | Persistência | ⏳ Pendente | Arquivos JSON/JSONL em `backend/data/` (sem banco no MVP 1) |
-| D4 | Síncrono × assíncrono | ⏳ Pendente | `BackgroundTasks` + polling |
+| D3 | Persistência | ✅ Fechada (Log #36) | Arquivos JSON/JSONL em `backend/data/` (sem banco no MVP 1) |
+| D4 | Síncrono × assíncrono | ✅ Fechada (Log #36) | `BackgroundTasks` + polling |
 | D5 | Versão do Python | ✅ Fechada (Log #32) | Ambiente local (`/usr/bin/python3`) e `.venv` já utilizam exclusivamente **Python 3.12.3**, alinhados à imagem `python:3.12.3-slim` (`T0.3` ✅) |
-| D6 | Granularidade do Jev | ⏳ Pendente | Por linha, só para linhas com alerta ou baixa confiança |
-| D7 | Formato do CSV | ⏳ Pendente | `;` + BOM |
+| D6 | Granularidade do Jev | ✅ Fechada (Log #36) | Por linha, só para linhas com alerta ou baixa confiança |
+| D7 | Formato do CSV | ✅ Fechada (Log #36) | `;` + vírgula decimal + UTF-8 com BOM |
 
 ---
 
@@ -272,8 +272,8 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | T7.3 ✅ | `useJobPolling` + `ProcessingStatus` | N2 | 🛡️ INV-05 | T1.7 |
 | T7.4 ✅ | `AuditTable` com estados acessíveis | N2 | 🛡️ INV-01, INV-04, INV-05, INV-12 | T7.3 |
 | T7.5 ✅ | `ImageViewer` com zoom e bbox sincronizada | N2 | 🛡️ INV-01, INV-04, INV-05 | T7.4 |
-| T7.6 | `CellInspector` (PATCH otimista + rollback) | N2 | 🛡️ INV-01 | T7.4 |
-| T7.7 | Navegação completa por teclado | N2 | — | T7.6 |
+| T7.6 ✅ | `CellInspector` (PATCH otimista + rollback) | N2 | 🛡️ INV-01, INV-02, INV-04, INV-05, INV-12 | T7.4 |
+| T7.7 ✅ | Navegação completa por teclado | N2 | 🛡️ INV-01, INV-02, INV-04, INV-05, INV-12 | T7.6 |
 | T7.8 | `ExportBar` (aprovar + baixar) | N1 | — | T6.3 |
 | T7.9 ✅ | `/perfis` somente leitura | N1 | 🛡️ INV-05, INV-12 | T7.1 |
 | T7.10 | Eventos de tempo de revisão | N1 | — | T7.6 |
@@ -328,6 +328,7 @@ Chaves obrigatórias: `profile_id` (`^[a-z0-9_]+_v\d+$`), `schema_version`, `dom
 | S17 | N3 | **T2.4** (Fechamento de D2 no Log #34 — **Fase F2 Visão 100% concluída: 11/11**) | 🛡️ INV-03, INV-04, INV-05, INV-07, INV-08, INV-09, INV-10, INV-11, INV-12 | D2 ✅, S16 ✅ (concluída) |
 | S18 | N2 | **T3.3, T3.6** (Fase F3 Extração 7/8 — resta apenas T3.7 com chave real) | 🛡️ INV-01, INV-02, INV-03, INV-04, INV-05, INV-07, INV-10, INV-12 | S17 ✅ (concluída) |
 | S19 | N1 | **T3.7** (Achado M12 / Log #35 — **Fase F3 Extração 100% concluída: 8/8**) | 🛡️ INV-02, INV-03, INV-04, INV-09 | chave real (autor ✅), S18 ✅ (concluída) |
+| S20 | N2 | **T7.6, T7.7** (`CellInspector` + PATCH otimista/rollback + teclado completo; **D3/D4/D6/D7 fechadas no Log #36**) | 🛡️ INV-01, INV-02, INV-04, INV-05, INV-12 | S6 ✅, S19 ✅ (concluída) |
 | … | | Continuar respeitando a coluna "Depende de" da matriz 10.2 | | |
 
 ### 10.4 Protocolo de sinalização de invariantes 🛡️

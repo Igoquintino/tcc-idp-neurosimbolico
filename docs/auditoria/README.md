@@ -54,9 +54,9 @@ A **especificação** (`pipeline_tcc.md` + `auditoria_tcc.md`) está madura: pre
 | ID | Decisão | Status | Resolução / Recomendação |
 |----|---------|--------|--------------------------|
 | D1 | Runtime de OCR local | ✅ Fechada (Log #32, 27/11/2026) | Adotado **`rapidocr-onnxruntime`** como motor de OCR local (`det`, `cls` e `rec` em ONNX, **sem** dependência do `paddlepaddle`). Desbloqueia `T0.4`, `T3.1` e `T3.2` |
-| D2 | Substituto do PP-StructureV3 | ⏳ Pendente | Recomendação: OpenCV puro (já implementado), com o detector de orientação via ONNX |
-| D3 | Persistência de documentos e do log de correções | ⏳ Pendente | Recomendação: arquivos JSON em volume (`backend/data/`), sem banco de dados no MVP 1 |
-| D4 | Processamento síncrono ou assíncrono | ⏳ Pendente | Recomendação: assíncrono, com `job_id` e *polling*, por causa do tempo da VLM e dos limites do tier gratuito |
+| D2 | Substituto do PP-StructureV3 | ✅ Fechada (Log #34, 01/12/2026) | Removido `PP-StructureV3`; adotado **OpenCV puro + classificador de orientação ONNX** (`PP-LCNet_x1_0_doc_ori.onnx` + fallback 0/90/180/270 schema-driven) |
+| D3 | Persistência de documentos e do log de correções | ✅ Fechada (Log #36, 02/12/2026) | Arquivos JSON/JSONL em volume (`backend/data/`), sem banco de dados no MVP 1 |
+| D4 | Processamento síncrono ou assíncrono | ✅ Fechada (Log #36, 02/12/2026) | Assíncrono com FastAPI `BackgroundTasks`, `job_id` e *polling* (tolera latência da VLM e tier gratuito) |
 | D5 | Versão do Python | ✅ Fechada (Log #32, 27/11/2026) | Ambiente local e `.venv` já operam exclusivamente em **Python 3.12.3**, alinhados à imagem `python:3.12.3-slim` (`T0.3` ✅; limpeza/recongelamento de `requirements.txt` em `T0.4`/`T9.1`) |
-| D6 | Granularidade das chamadas ao Jev | ⏳ Pendente | Recomendação: uma chamada por **linha** (ou bloco), com várias perguntas, em vez de uma por célula |
-| D7 | Formato regional do CSV | ⏳ Pendente | Recomendação: `;` + vírgula decimal + BOM (Excel pt-BR abre direto) |
+| D6 | Granularidade das chamadas ao Jev | ✅ Fechada (Log #36, 02/12/2026) | Uma chamada por **linha** com perguntas `noul` agrupadas, somente para linhas com alerta ou baixa confiança |
+| D7 | Formato regional do CSV | ✅ Fechada (Log #36, 02/12/2026) | UTF-8 com BOM, separador `;` e vírgula decimal `,` (Excel pt-BR abre direto) |

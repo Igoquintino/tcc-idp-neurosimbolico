@@ -28,7 +28,7 @@
 
 * O cabeçalho impresso ("Disciplina Avicultura 2 – 2026.2 / Grupo 2"), junto com as datas, permite **chegar ao grupo de alunos** que preencheu a ficha. Isso não é dado pessoal direto, mas o autor precisa considerar o ponto ao confirmar o consentimento.
 * `Ficha_de_controle_semanal_2.jpeg` mostra a mão inteira e, ao fundo, roupa e pernas de quem segura a ficha (sem rosto).
-* **Metadados EXIF/GPS verificados:** nenhum dos 5 JPEG tem tags EXIF (nem GPS nem modelo do aparelho). Verificado com Pillow `getexif()` em 26/11/2026, 00h29.
+* **Metadados EXIF/GPS verificados:** nenhum dos 5 JPEG tem tags EXIF (nem GPS nem modelo do aparelho). Verificado com Pillow `getexif()` em 26/11/2026 (00h29) e re-verificado em 02/12/2026 (`exif_tags=0, gps=False` em todos os 5 arquivos); verificação EXIF/GPS confirmada pelo autor (imagens mantidas apenas localmente fora do Git via `.gitignore`, 🛡️ INV-05).
 
 ---
 

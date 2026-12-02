@@ -525,3 +525,21 @@ Na integração com o modelo `typesafe/jev-1.14` (`POST https://openrouter.ai/ap
 * **Modificado:**
   * **Endurecimento cirúrgico em `backend/app/pipeline/vlm_client.py`:** `_SYSTEM_PROMPT` atualizado (sem termos de domínio, 🛡️ INV-04) para exemplificar `"subgroups":[4,3]` com instrução explícita de `sum(subgroups) == total` (mantendo a validação estrita sem auto-correção em `VlmTallyItem`, 🛡️ INV-02); orçamento `max_tokens` ampliado de `600` para `1200`; e tratamento de `HTTP 200` com `content` vazio/em branco convertido em retry com backoff exponencial até `HTTP_MAX_RETRIES`, emitindo `vlm_invalid_output` (`source="extractor"`) se persistir vazio (🛡️ INV-03).
 * **Deletado / Descartado:** Suposição de determinismo estrito garantido por `seed` na Workers AI sem validação/retry na camada cliente.
+
+---
+
+### Log #36
+* **Data:** 02/12/2026
+* **Dia da semana:** Quarta-feira
+* **Hora:** 11h33
+* **Status:** Fechamento definitivo das decisões **D3, D4, D6 e D7** (100% das decisões **D1–D7** da auditoria agora fechadas), confirmação do autor sobre verificação **EXIF/GPS** das imagens locais e fechamento da Sessão **S20 (`T7.6` + `T7.7`)**
+* **Acrescentado:**
+  * **Decisão D3 fechada — Persistência:** Confirmada pelo autor a recomendação da auditoria: arquivos **JSON/JSONL em volume (`backend/data/jobs/{job_id}/`)**, sem banco de dados no MVP 1 (`status.json`, `result.json` atômico e `corrections.jsonl` append-only já implementados em `backend/app/services/storage.py`).
+  * **Decisão D4 fechada — Síncrono × Assíncrono:** Confirmada pelo autor a recomendação da auditoria: processamento **assíncrono via FastAPI `BackgroundTasks` + *polling*** de `1,5 s` com *backoff* até `5 s` (`POST /api/documents` retornando `202 Accepted` + `job_id`, já implementado em `orchestrator.py` e `useJobPolling.js`).
+  * **Decisão D6 fechada — Granularidade das chamadas ao Jev 1.14:** Confirmada pelo autor a recomendação da auditoria: **uma chamada por linha** com perguntas `noul` agrupadas, disparada **somente** para linhas com alerta ou baixa confiança (0 chamadas ao Jev em linhas limpas).
+  * **Decisão D7 fechada — Formato regional do CSV:** Confirmada pelo autor a recomendação da auditoria: **UTF-8 com BOM, separador `;` e vírgula decimal `,`**, para abertura direta no Excel pt-BR sem assistente de importação.
+  * **Verificação EXIF/GPS (🛡️ INV-05):** Re-verificado em 02/12/2026 via Pillow `getexif()` que todos os 5 JPEG locais em `backend/docs/image/` possuem `0` tags EXIF e `gps=False`; uso/verificação EXIF/GPS confirmado pelo autor (imagens seguem fora do Git via `.gitignore`).
+  * **Acréscimos à árvore na Sessão S20 (`T7.6` + `T7.7`, commit `a9541c8`, preservando 🛡️ INV-12):** Criados `frontend/src/utils/reviewState.js`, `frontend/src/components/CellInspector.jsx` e `frontend/src/__tests__/review_s20.test.jsx` (`35/35` testes Vitest passando + `vite build` OK + validação ao vivo de `GET /crop` e `PATCH`).
+* **Modificado:**
+  * **Documentos de governança e auditoria (`agente.md`, `docs/auditoria/README.md`, `docs/auditoria/06_backlog_tasks.md`, `docs/auditoria/status_execucao.md`, `backend/docs/image/README.md`):** Atualizados com o fechamento de **D3, D4, D6 e D7**, confirmação EXIF/GPS e marcação de `T7.6 ✅` e `T7.7 ✅`.
+* **Deletado / Descartado:** Alternativas de banco relacional (SQLite/Postgres no MVP 1), endpoint síncrono bloqueante, chamadas ao Jev por célula individual e CSV com vírgula/ponto decimal no padrão US.
