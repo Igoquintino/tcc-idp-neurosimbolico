@@ -128,6 +128,10 @@ class ProfileSummary(BaseModel):
     columns: list[str]
     export_mode: ExportMode
 
+class ProfileValidationResponse(BaseModel):
+    valid: bool
+    errors: list[str] = Field(default_factory=list)
+
 class HealthResponse(BaseModel):
     status: Literal["ok"]
     version: str

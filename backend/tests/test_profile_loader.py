@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from app.services.profile_loader import (
+    ProfileAlreadyExistsError,
     ProfileNotFoundError,
     ProfileValidationError,
     clear_profile_cache,
@@ -15,6 +16,7 @@ from app.services.profile_loader import (
     list_profiles,
     load_profile,
     load_profile_schema,
+    save_profile,
     validate_profile_data,
 )
 
@@ -533,6 +535,89 @@ def test_profile_01_validation_rules_pass_rule_engine_ast_whitelist_t4_1() -> No
     """Perfil #01 passa na validação AST whitelist com todas as regras válidas."""
     profile = load_profile("zootecnia_controle_semanal_v1", profiles_dir=PROFILES_DIR)
     assert len(profile["validation_rules"]) == 2
+
+
+def test_validate_profile_data_semantic_checks_t7_11() -> None:
+    """T7.11: detecta colunas/regras duplicadas, regex inválida, range invertido e fixed sem linhas."""
+    dup_col = _minimal_generic_profile()
+    dup_col["columns"].append(copy.deepcopy(dup_col["columns"][0]))
+    with pytest.raises(ProfileValidationError) as exc_dup_col:
+        validate_profile_data(dup_col)
+    assert any("columns[2].canonical_name" in err for err in exc_dup_col.value.errors)
+
+    dup_rule = _minimal_generic_profile()
+    dup_rule["validation_rules"].append(copy.deepcopy(dup_rule["validation_rules"][0]))
+    with pytest.raises(ProfileValidationError) as exc_dup_rule:
+        validate_profile_data(dup_rule)
+    assert any("validation_rules[1].rule_id" in err for err in exc_dup_rule.value.errors)
+
+    bad_col_regex = _minimal_generic_profile()
+    bad_col_regex["columns"][0]["regex"] = "[unclosed"
+    with pytest.raises(ProfileValidationError) as exc_col_re:
+        validate_profile_data(bad_col_regex)
+    assert any("columns[0].regex" in err for err in exc_col_re.value.errors)
+
+    bad_meta_regex = _minimal_generic_profile()
+    bad_meta_regex["layout"]["peripheral_metadata"][0]["regex"] = "(unclosed"
+    with pytest.raises(ProfileValidationError) as exc_meta_re:
+        validate_profile_data(bad_meta_regex)
+    assert any("layout.peripheral_metadata[0].regex" in err for err in exc_meta_re.value.errors)
+
+    bad_range = _minimal_generic_profile()
+    bad_range["columns"][1]["range"] = {"min": 20, "max": 5}
+    with pytest.raises(ProfileValidationError) as exc_range:
+        validate_profile_data(bad_range)
+    assert any("columns[1].range" in err for err in exc_range.value.errors)
+
+    bad_fixed = _minimal_generic_profile()
+    bad_fixed["layout"]["row_mode"] = "fixed"
+    bad_fixed["layout"]["expected_rows_per_block"] = None
+    with pytest.raises(ProfileValidationError) as exc_fixed:
+        validate_profile_data(bad_fixed)
+    assert any("layout.expected_rows_per_block" in err for err in exc_fixed.value.errors)
+
+
+def test_save_profile_persists_atomically_and_blocks_collisions_t7_11(tmp_path: Path) -> None:
+    """T7.11 / INV-02, INV-04, INV-06, INV-09, INV-11: salvar perfil novo sem sobrescrever existentes."""
+    profile = _minimal_generic_profile()
+    summary = save_profile(profile, profiles_dir=tmp_path)
+
+    assert summary.profile_id == "generic_inventory_v1"
+    assert summary.columns == ["ITEM_ID", "QTD_CONTADA"]
+    saved_path = tmp_path / "generic_inventory_v1.json"
+    assert saved_path.is_file()
+
+    loaded, sha256_hex = get_profile_with_hash("generic_inventory_v1", profiles_dir=tmp_path)
+    assert loaded == profile
+    assert len(sha256_hex) == 64
+
+    # Colisão direta pelo mesmo profile_id
+    with pytest.raises(ProfileAlreadyExistsError):
+        save_profile(profile, profiles_dir=tmp_path)
+
+    # Colisão mesmo quando o arquivo existente tem nome diferente do profile_id
+    other_dir = tmp_path / "alt"
+    other_dir.mkdir()
+    (other_dir / "nome_legado.json").write_text(json.dumps(profile), encoding="utf-8")
+    with pytest.raises(ProfileAlreadyExistsError):
+        save_profile(profile, profiles_dir=other_dir)
+    assert not (other_dir / "generic_inventory_v1.json").exists()
+
+    # Perfil inválido (INV-02 auto_correct=True ou INV-06 AST maliciosa) não grava em disco
+    invalid_auto = _minimal_generic_profile()
+    invalid_auto["profile_id"] = "bad_auto_v1"
+    invalid_auto["validation_rules"][0]["auto_correct"] = True
+    with pytest.raises(ProfileValidationError):
+        save_profile(invalid_auto, profiles_dir=tmp_path)
+    assert not (tmp_path / "bad_auto_v1.json").exists()
+
+    invalid_ast = _minimal_generic_profile()
+    invalid_ast["profile_id"] = "bad_ast_v1"
+    invalid_ast["validation_rules"][0]["expression"] = "__import__('os').system('id')"
+    with pytest.raises(ProfileValidationError):
+        save_profile(invalid_ast, profiles_dir=tmp_path)
+    assert not (tmp_path / "bad_ast_v1.json").exists()
+
 
 
 

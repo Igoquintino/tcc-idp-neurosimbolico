@@ -134,10 +134,11 @@ def build_stub_document_response(
     rotation_applied: int = 0,
 ) -> DocumentResponse:
     """Constrói um `DocumentResponse` stub guiado pelo perfil (INV-04/09/10) usando fixtures mock."""
-    profile, profile_sha256 = profile_loader.get_profile_with_hash(
-        profile_id, profiles_dir=profiles_dir
-    )
     settings = get_settings()
+    resolved_profiles_dir = profiles_dir or settings.PROFILES_DIR
+    profile, profile_sha256 = profile_loader.get_profile_with_hash(
+        profile_id, profiles_dir=resolved_profiles_dir
+    )
 
     vlm_by_cell_id = _load_stub_vlm_cells()
     jev_payload = mock_fixtures.load_jev_fixture("row_warning_low_conf")
@@ -396,12 +397,13 @@ def run_pipeline_job(
             img.load()
             orig_size = img.size
 
+        resolved_profiles_dir = profiles_dir or get_settings().PROFILES_DIR
         if force_rotation == 0 and orig_format == "JPEG" and max(orig_size) <= 2500:
             image_size = orig_size
             rotation_applied = 0
         else:
             profile, _ = profile_loader.get_profile_with_hash(
-                profile_id, profiles_dir=profiles_dir
+                profile_id, profiles_dir=resolved_profiles_dir
             )
             processor = VisionGridProcessor(profile)
             norm_img, rotation_applied, _ = processor.normalize_image(

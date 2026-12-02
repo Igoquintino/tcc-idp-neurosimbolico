@@ -11,8 +11,8 @@
 | GET | `/api/health` | Liveness + versões e modelos carregados | — | `HealthResponse` | ✅ |
 | GET | `/api/profiles` | Lista de perfis para o `ProfileSelector` | — | `ProfileSummary[]` | ✅ |
 | GET | `/api/profiles/{profile_id}` | Perfil completo (somente leitura) | — | `dict` (perfil validado) | ✅ |
-| POST | `/api/profiles/validate` | Valida um perfil JSON contra o `profile.schema.json` | `dict` | `{valid, errors[]}` | 🟡 Fase 2 |
-| POST | `/api/profiles` | Cria perfil (editor visual de `/perfis`) | `dict` | `ProfileSummary` | ⏳ Fase 2 |
+| POST | `/api/profiles/validate` | Valida um perfil JSON contra o `profile.schema.json`, AST whitelist e regras semânticas | `dict` | `ProfileValidationResponse` (`{valid, errors[]}`) | ✅ |
+| POST | `/api/profiles` | Cria novo perfil imutável (editor visual de `/perfis`) | `dict` | `201 ProfileSummary` | ✅ |
 | POST | `/api/documents` (alias `/processar`) | Upload + início assíncrono do pipeline | `multipart/form-data`: `file`, `profile_id`, `force_rotation?` | `202 JobCreated` | ✅ |
 | GET | `/api/documents/{job_id}` | Status/progresso; quando pronto, inclui `result` | — | `JobStatus` | ✅ |
 | GET | `/api/documents/{job_id}/image` | Imagem **normalizada** (já rotacionada), usada pelo `ImageViewer` | — | `image/jpeg` | ✅ |
@@ -34,6 +34,8 @@
 | 404 | `profile_not_found` / `job_not_found` / `cell_not_found` | — |
 | 409 | `job_not_ready` | Exportar ou editar antes de `review_pending` |
 | 409 | `job_locked` | Editar com o job `approved` (é preciso reabrir antes) |
+| 409 | `profile_already_exists` | Criar perfil com `profile_id` já existente em disco (INV-09) |
+| 422 | `invalid_profile` | Perfil JSON viola `profile.schema.json`, AST whitelist ou validações semânticas (`details.errors`) |
 | 422 | `grid_not_detected` | Nenhuma grade encontrada (`RuntimeError` do `vision_grid`) |
 | 502 | `upstream_error` | Falha na Cloudflare ou na OpenRouter depois das tentativas (a célula vira `needs_review`, o job **não** falha) |
 
@@ -155,6 +157,10 @@ class ProfileSummary(BaseModel):
     document_title: str
     columns: list[str]
     export_mode: ExportMode
+
+class ProfileValidationResponse(BaseModel):
+    valid: bool
+    errors: list[str] = Field(default_factory=list)
 
 class HealthResponse(BaseModel):
     status: Literal["ok"]

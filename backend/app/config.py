@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     MAX_UPLOAD_MB: int = 15
     DATA_DIR: Path = Path("/app/data")
     MODELS_DIR: Path = Path("/app/models")
+    PROFILES_DIR: Optional[Path] = None
 
     # --- Jev 1.14 via OpenRouter ---
     OPENROUTER_API_KEY: Optional[SecretStr] = None

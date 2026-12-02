@@ -664,6 +664,172 @@ def test_approve_persists_review_metrics_and_get_review_metrics(
     assert missing_resp.json()["code"] == "job_not_found"
 
 
+def _generic_profile_payload(profile_id: str = "ensaio_lab_v1") -> dict:
+    return {
+        "profile_id": profile_id,
+        "schema_version": "1.0",
+        "domain": "Laboratório - Ensaios",
+        "document_title": "Planilha de ensaio",
+        "layout": {
+            "multi_block": False,
+            "row_mode": "dynamic",
+            "expected_rows_per_block": None,
+            "block_anchor_header": "AMOSTRA_ID",
+            "footer_anchors": ["OBS"],
+            "peripheral_metadata": [
+                {
+                    "field": "data_ensaio",
+                    "search_zones": ["top_header"],
+                    "regex": r"^\d{2}/\d{2}/\d{4}$",
+                    "propagate_to_rows": True,
+                }
+            ],
+        },
+        "columns": [
+            {
+                "canonical_name": "AMOSTRA_ID",
+                "aliases": ["AMOSTRA", "ID"],
+                "data_type": "integer",
+                "extractor": "ppocr_onnx",
+                "required": True,
+                "regex": r"^\d{1,4}$",
+            },
+            {
+                "canonical_name": "PESO_LIQ",
+                "aliases": ["PESO", "Peso Liq"],
+                "data_type": "decimal",
+                "extractor": "ppocr_onnx",
+                "required": False,
+                "range": {"min": 0, "max": 500},
+            },
+        ],
+        "validation_rules": [
+            {
+                "rule_id": "peso_alto",
+                "expression": "PESO_LIQ > 400",
+                "severity": "warning",
+                "auto_correct": False,
+                "message": "Peso acima do limiar esperado.",
+            }
+        ],
+        "jev": {
+            "enabled": True,
+            "granularity": "row",
+            "question_templates": ["value_plausible"],
+        },
+        "confidence_threshold": 0.85,
+        "export_mode": "tabular_tidy",
+    }
+
+
+def test_post_profiles_validate_endpoint_t7_11(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """T7.11 / INV-02, INV-04, INV-06: POST /api/profiles/validate valida sem gravar em disco."""
+    profiles_dir = tmp_path / "profiles"
+    profiles_dir.mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MOCK_EXTERNAL_APIS", "true")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("PROFILES_DIR", str(profiles_dir))
+    get_settings.cache_clear()
+    profile_loader.clear_profile_cache()
+    client = TestClient(app)
+
+    valid_payload = _generic_profile_payload("ensaio_lab_v1")
+    ok_resp = client.post("/api/profiles/validate", json=valid_payload)
+    assert ok_resp.status_code == 200
+    assert ok_resp.json() == {"valid": True, "errors": []}
+    assert list(profiles_dir.glob("*.json")) == []
+
+    # INV-02: auto_correct=True rejeitado
+    bad_auto = _generic_profile_payload("ensaio_bad_auto_v1")
+    bad_auto["validation_rules"][0]["auto_correct"] = True
+    auto_resp = client.post("/api/profiles/validate", json=bad_auto)
+    assert auto_resp.status_code == 200
+    auto_body = auto_resp.json()
+    assert auto_body["valid"] is False
+    assert any("auto_correct" in err for err in auto_body["errors"])
+
+    # INV-06: expressão maliciosa rejeitada pela AST whitelist
+    bad_ast = _generic_profile_payload("ensaio_bad_ast_v1")
+    bad_ast["validation_rules"][0]["expression"] = "__import__('os').system('id')"
+    ast_resp = client.post("/api/profiles/validate", json=bad_ast)
+    assert ast_resp.status_code == 200
+    ast_body = ast_resp.json()
+    assert ast_body["valid"] is False
+    assert any("validation_rules[0].expression" in err for err in ast_body["errors"])
+
+    # Regex inválida rejeitada
+    bad_regex = _generic_profile_payload("ensaio_bad_re_v1")
+    bad_regex["columns"][0]["regex"] = "[invalida"
+    re_resp = client.post("/api/profiles/validate", json=bad_regex)
+    assert re_resp.status_code == 200
+    re_body = re_resp.json()
+    assert re_body["valid"] is False
+    assert any("columns[0].regex" in err for err in re_body["errors"])
+
+
+def test_post_profiles_creates_lists_and_rejects_duplicates_t7_11(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """T7.11 / INV-02, INV-04, INV-06, INV-09, INV-11: POST /api/profiles cria, isola e bloqueia colisões."""
+    profiles_dir = tmp_path / "profiles"
+    profiles_dir.mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MOCK_EXTERNAL_APIS", "true")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("PROFILES_DIR", str(profiles_dir))
+    get_settings.cache_clear()
+    profile_loader.clear_profile_cache()
+    client = TestClient(app)
+
+    payload = _generic_profile_payload("ensaio_lab_v1")
+    create_resp = client.post("/api/profiles", json=payload)
+    assert create_resp.status_code == 201
+    created = create_resp.json()
+    assert created == {
+        "profile_id": "ensaio_lab_v1",
+        "domain": "Laboratório - Ensaios",
+        "document_title": "Planilha de ensaio",
+        "columns": ["AMOSTRA_ID", "PESO_LIQ"],
+        "export_mode": "tabular_tidy",
+    }
+
+    # Disponível imediatamente em GET /api/profiles e GET /api/profiles/{id}
+    list_resp = client.get("/api/profiles")
+    assert list_resp.status_code == 200
+    assert [p["profile_id"] for p in list_resp.json()] == ["ensaio_lab_v1"]
+
+    detail_resp = client.get("/api/profiles/ensaio_lab_v1")
+    assert detail_resp.status_code == 200
+    assert detail_resp.json()["profile_id"] == "ensaio_lab_v1"
+
+    # Utilizável imediatamente em POST /api/documents
+    doc_resp = client.post(
+        "/api/documents",
+        files={"file": ("ensaio.jpg", _make_jpeg_bytes(), "image/jpeg")},
+        data={"profile_id": "ensaio_lab_v1"},
+    )
+    assert doc_resp.status_code == 202
+
+    # Colisão de profile_id -> 409 profile_already_exists (INV-09)
+    dup_resp = client.post("/api/profiles", json=payload)
+    assert dup_resp.status_code == 409
+    assert dup_resp.json()["code"] == "profile_already_exists"
+
+    # Inválido (INV-02 auto_correct=True) -> 422 invalid_profile com details.errors
+    bad_payload = _generic_profile_payload("ensaio_invalido_v1")
+    bad_payload["validation_rules"][0]["auto_correct"] = True
+    bad_resp = client.post("/api/profiles", json=bad_payload)
+    assert bad_resp.status_code == 422
+    bad_body = bad_resp.json()
+    assert bad_body["code"] == "invalid_profile"
+    assert bad_body["details"] and bad_body["details"]["errors"]
+    assert not (profiles_dir / "ensaio_invalido_v1.json").exists()
+
+
+
 
 
 

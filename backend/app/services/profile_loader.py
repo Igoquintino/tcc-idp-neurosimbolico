@@ -2,7 +2,9 @@ import hashlib
 import json
 import logging
 import math
+import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +22,10 @@ _SCHEMA_CACHE: dict[Path, dict[str, Any]] = {}
 
 class ProfileNotFoundError(FileNotFoundError):
     """Erro levantado quando o perfil solicitado não é encontrado."""
+
+
+class ProfileAlreadyExistsError(FileExistsError):
+    """Erro levantado ao tentar salvar um perfil com `profile_id` já existente (INV-09)."""
 
 
 class ProfileValidationError(ValueError):
@@ -171,20 +177,75 @@ def validate_profile_data(
     _validate_node(data, resolved_schema, "", errors)
 
     if isinstance(data, dict):
+        layout = data.get("layout")
+        if isinstance(layout, dict):
+            if (
+                layout.get("row_mode") == "fixed"
+                and layout.get("expected_rows_per_block") is None
+            ):
+                errors.append(
+                    "layout.expected_rows_per_block: required when row_mode is 'fixed'"
+                )
+            raw_meta = layout.get("peripheral_metadata")
+            if isinstance(raw_meta, list):
+                for idx, item in enumerate(raw_meta):
+                    if isinstance(item, dict) and isinstance(item.get("regex"), str) and item["regex"]:
+                        try:
+                            re.compile(item["regex"])
+                        except re.error as exc:
+                            errors.append(
+                                f"layout.peripheral_metadata[{idx}].regex: invalid regex ({exc})"
+                            )
+
         raw_columns = data.get("columns")
-        allowed_columns: set[str] | None = (
-            {
-                col["canonical_name"]
-                for col in raw_columns
-                if isinstance(col, dict) and isinstance(col.get("canonical_name"), str)
-            }
-            if isinstance(raw_columns, list)
-            else None
-        )
+        seen_columns: set[str] = set()
+        if isinstance(raw_columns, list):
+            for idx, col in enumerate(raw_columns):
+                if not isinstance(col, dict):
+                    continue
+                canonical = col.get("canonical_name")
+                if isinstance(canonical, str):
+                    if canonical in seen_columns:
+                        errors.append(
+                            f"columns[{idx}].canonical_name: duplicate column {canonical!r}"
+                        )
+                    seen_columns.add(canonical)
+                col_regex = col.get("regex")
+                if isinstance(col_regex, str) and col_regex:
+                    try:
+                        re.compile(col_regex)
+                    except re.error as exc:
+                        errors.append(f"columns[{idx}].regex: invalid regex ({exc})")
+                col_range = col.get("range")
+                if isinstance(col_range, dict):
+                    r_min = col_range.get("min")
+                    r_max = col_range.get("max")
+                    if (
+                        isinstance(r_min, (int, float))
+                        and not isinstance(r_min, bool)
+                        and isinstance(r_max, (int, float))
+                        and not isinstance(r_max, bool)
+                        and r_min > r_max
+                    ):
+                        errors.append(
+                            f"columns[{idx}].range: min ({r_min}) > max ({r_max})"
+                        )
+
+        allowed_columns: set[str] | None = seen_columns if isinstance(raw_columns, list) else None
         raw_rules = data.get("validation_rules")
+        seen_rule_ids: set[str] = set()
         if isinstance(raw_rules, list):
             for idx, rule in enumerate(raw_rules):
-                if isinstance(rule, dict) and isinstance(rule.get("expression"), str):
+                if not isinstance(rule, dict):
+                    continue
+                rule_id = rule.get("rule_id")
+                if isinstance(rule_id, str):
+                    if rule_id in seen_rule_ids:
+                        errors.append(
+                            f"validation_rules[{idx}].rule_id: duplicate rule_id {rule_id!r}"
+                        )
+                    seen_rule_ids.add(rule_id)
+                if isinstance(rule.get("expression"), str):
                     try:
                         validate_rule_expression(
                             rule["expression"],
@@ -325,3 +386,68 @@ def list_profiles(profiles_dir: Path | None = None) -> list[ProfileSummary]:
 
     summaries.sort(key=lambda item: item.profile_id)
     return summaries
+
+
+def save_profile(
+    data: dict[str, Any], profiles_dir: Path | None = None
+) -> ProfileSummary:
+    """Valida e grava um novo perfil JSON atomicamente, bloqueando colisões de `profile_id` (INV-02/06/09/11)."""
+    validate_profile_data(data)
+
+    profile_id = data["profile_id"]
+    if not profile_id or "/" in profile_id or "\\" in profile_id or ".." in profile_id:
+        raise ProfileValidationError([f"profile_id inválido: {profile_id!r}"])
+
+    target_dir = (profiles_dir or DEFAULT_PROFILES_DIR).resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    target_path = (target_dir / f"{profile_id}.json").resolve()
+    if target_path.parent != target_dir or target_path.name.endswith(".schema.json"):
+        raise ProfileValidationError([f"Caminho de perfil inválido para {profile_id!r}."])
+
+    if target_path.exists():
+        raise ProfileAlreadyExistsError(
+            f"Perfil '{profile_id}' já existe. Crie uma nova versão (ex.: _v2) para preservar rastreabilidade."
+        )
+
+    for existing in _iter_profile_files(target_dir):
+        try:
+            parsed = json.loads(existing.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict) and parsed.get("profile_id") == profile_id:
+            raise ProfileAlreadyExistsError(
+                f"Perfil '{profile_id}' já existe em '{existing.name}'. Crie uma nova versão para preservar rastreabilidade."
+            )
+
+    serialized = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target_dir,
+            prefix=f".{profile_id}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(serialized)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, target_path)
+    except Exception:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+    for key in [k for k in _PROFILE_CACHE if k[0] == target_dir]:
+        _PROFILE_CACHE.pop(key, None)
+
+    return ProfileSummary(
+        profile_id=data["profile_id"],
+        domain=data["domain"],
+        document_title=data["document_title"],
+        columns=[col["canonical_name"] for col in data["columns"]],
+        export_mode=data["export_mode"],
+    )

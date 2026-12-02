@@ -84,7 +84,7 @@ async def create_document(
 ) -> JobCreated:
     """Recebe uma imagem + `profile_id`, persiste o job e agenda o pipeline."""
     try:
-        profile_loader.load_profile(profile_id)
+        profile_loader.load_profile(profile_id, profiles_dir=settings.PROFILES_DIR)
     except profile_loader.ProfileNotFoundError as exc:
         raise ApiError(404, "profile_not_found", str(exc)) from exc
     except profile_loader.ProfileValidationError as exc:
@@ -236,7 +236,9 @@ def export_document_csv(
     _, doc = _require_ready_result(job_id)
     export_mode: ExportMode = mode or doc.export_mode
     try:
-        profile = profile_loader.load_profile(doc.profile_id)
+        profile = profile_loader.load_profile(
+            doc.profile_id, profiles_dir=settings.PROFILES_DIR
+        )
     except profile_loader.ProfileNotFoundError:
         profile = None
 
