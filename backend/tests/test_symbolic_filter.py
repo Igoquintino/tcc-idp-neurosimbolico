@@ -15,11 +15,21 @@ from app.pipeline.symbolic_filter import (
     SymbolicFilterResult,
     apply_symbolic_filter,
     extract_block_metadata,
+    extract_footer_notes,
     parse_cell_value,
+    resolve_column_alias,
     strip_numeric_unit,
     validate_cell_range,
 )
-from app.schemas import Alert, BlockResult, CellResult, RowResult
+from app.schemas import (
+    Alert,
+    BlockResult,
+    CellResult,
+    DocumentResponse,
+    ProcessingStats,
+    Provenance,
+    RowResult,
+)
 from app.services.profile_loader import load_profile
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -851,6 +861,113 @@ def test_block_metadata_preserves_hyphenated_tokens_and_supports_hyphen_glued_la
     assert meta_cells["codigo_lote"].raw_value == "Relatório - LOTE-42"
     assert meta_cells["data_colada"].raw_value == "Data-15/11/26"
     assert all(not cell.needs_review for cell in meta_cells.values())
+
+
+def test_resolve_column_alias_jaro_winkler_t4_3() -> None:
+    """T4.3 / INV-04: resolve cabeçalhos e aliases via Jaro-Winkler guiado pelo perfil."""
+    profile_01 = load_profile("zootecnia_controle_semanal_v1", profiles_dir=PROFILES_DIR)
+
+    col_ov_int, score_ov_int = resolve_column_alias("OV INT", profile_01)
+    assert col_ov_int == "OVOS_INT"
+    assert score_ov_int >= 0.80
+
+    col_n_aves, score_n_aves = resolve_column_alias("Nº AVES", profile_01)
+    assert col_n_aves == "N_AVES"
+    assert score_n_aves >= 0.80
+
+    col_ov_queb, score_ov_queb = resolve_column_alias("OV QUEB", profile_01)
+    assert col_ov_queb == "OVOS_QUEB"
+    assert score_ov_queb >= 0.80
+
+    col_gaiola, score_gaiola = resolve_column_alias("Gaiola", profile_01)
+    assert col_gaiola == "GAIOLA"
+    assert score_gaiola >= 0.80
+
+    col_unknown, score_unknown = resolve_column_alias("texto aleatorio", profile_01)
+    assert col_unknown is None
+    assert score_unknown < 0.80
+
+    # Perfil sintético neutro (INV-04) + threshold customizado
+    neutral = _make_neutral_profile()
+    symbolic = SymbolicFilter(neutral)
+    assert symbolic.resolve_column_alias("Peso")[0] == "PESO_LIQ"
+    assert symbolic.resolve_column_alias("Amostra")[0] == "AMOSTRA_ID"
+    assert resolve_column_alias("Amostr", neutral, threshold=0.99)[0] is None
+
+
+def test_extract_footer_notes_local_verbatim_and_document_response_compat_t4_6() -> None:
+    """T4.6 / INV-01, INV-02, INV-03, INV-04, INV-05: footer_notes locais verbatim e compatíveis com DocumentResponse."""
+    footer_texts = [
+        (18, "OBS: faltou racao no turno", 0.91),
+        (19, "OBS: segunda linha sem correcao", 0.88),
+        (20, "anotacao solta sem ancora", 0.85),
+        (21, "   ", 0.0),
+    ]
+    notes = extract_footer_notes(
+        footer_texts,
+        footer_anchors=["OBS", "OBSERVAÇÕES"],
+    )
+    assert notes == {
+        "OBS": "OBS: faltou racao no turno",
+        "OBS_2": "OBS: segunda linha sem correcao",
+        "footer_row_20": "anotacao solta sem ancora",
+    }
+
+    # Integração via apply_symbolic_filter com perfil sintético neutro + DocumentResponse
+    neutral = _make_neutral_profile()
+    extraction = ExtractionResult(
+        blocks=[
+            BlockResult(
+                block_index=1,
+                bbox=(0, 0, 400, 300),
+                rows=[],
+            )
+        ],
+        footer_texts=[
+            (10, "NOTAS: amostra umida", 0.90),
+            (11, "NOTAS: segunda obs", 0.87),
+        ],
+        stats=ExtractionStats(total_cells=0, empty_cells=0, ocr_cells=0, vlm_cells=0, vlm_calls=0, flagged_cells=0),
+    )
+    filtered = apply_symbolic_filter(extraction, neutral)
+    assert filtered.footer_notes == {
+        "NOTAS": "NOTAS: amostra umida",
+        "NOTAS_2": "NOTAS: segunda obs",
+    }
+
+    doc = DocumentResponse(
+        job_id="job-t4-6",
+        profile_id=neutral["profile_id"],
+        document_title=neutral["document_title"],
+        export_mode=neutral["export_mode"],
+        blocks=filtered.blocks,
+        footer_notes=filtered.footer_notes,
+        document_alerts=filtered.alerts,
+        stats=ProcessingStats(
+            total_cells=0,
+            empty_cells=0,
+            ocr_cells=0,
+            vlm_cells=0,
+            vlm_calls=0,
+            jev_calls=0,
+            flagged_cells=filtered.flagged_cells,
+            rotation_applied=0,
+            tables_detected=1,
+            timings_ms={"symbolic": 1},
+        ),
+        provenance=Provenance(
+            pipeline_version="0.1.0",
+            profile_id=neutral["profile_id"],
+            profile_sha256="a" * 64,
+            vlm_model="mock-vlm",
+            jev_model="mock-jev",
+            ocr_models_sha256={},
+            seed=42,
+            temperature=0.0,
+            mock_mode=True,
+        ),
+    )
+    assert doc.footer_notes == filtered.footer_notes
 
 
 def test_symbolic_filter_module_has_no_domain_literals_or_forbidden_calls_inv04_05_06_07() -> None:

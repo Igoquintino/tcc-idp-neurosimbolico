@@ -15,6 +15,11 @@ from datetime import datetime
 from typing import Any
 
 from app.pipeline.extractors import ExtractionResult, PeripheralTextExtraction
+from app.pipeline.header_matcher import (
+    DEFAULT_HEADER_MATCH_THRESHOLD,
+    is_anchor_match,
+    match_header_to_column,
+)
 from app.pipeline.rule_engine import (
     CompiledRule,
     evaluate_row_rules,
@@ -42,6 +47,7 @@ class SymbolicFilterResult(BaseModel):
     """Saída estruturada da Etapa 4 pronta para decisão/revisão (Etapa 5/6)."""
 
     blocks: list[BlockResult]
+    footer_notes: dict[str, str] = Field(default_factory=dict)
     alerts: list[Alert] = Field(default_factory=list)
     flagged_cells: int = 0
 
@@ -485,6 +491,63 @@ def extract_block_metadata(
     return metadata, metadata_cells, alerts
 
 
+def resolve_column_alias(
+    observed_header: str,
+    profile: Mapping[str, Any],
+    *,
+    threshold: float | None = None,
+) -> tuple[str | None, float]:
+    """Resolve um texto de cabeçalho observado para `canonical_name` via Jaro-Winkler (T4.3 / INV-04)."""
+    columns = list(profile.get("columns") or [])
+    vision_cfg = (profile.get("layout") or {}).get("vision") or {}
+    resolved_threshold = (
+        float(threshold)
+        if threshold is not None
+        else float(
+            vision_cfg.get("header_match_threshold", DEFAULT_HEADER_MATCH_THRESHOLD)
+        )
+    )
+    return match_header_to_column(
+        observed_header,
+        columns,
+        threshold=resolved_threshold,
+    )
+
+
+def extract_footer_notes(
+    footer_texts: Sequence[tuple[int, str, float]],
+    *,
+    footer_anchors: Sequence[str],
+    header_match_threshold: float = DEFAULT_HEADER_MATCH_THRESHOLD,
+) -> dict[str, str]:
+    """Agrupa textos locais de rodapé preservando conteúdo verbatim sem auto-correção (T4.6 / INV-01..05)."""
+    notes: dict[str, str] = {}
+    for row_idx, raw_text, _ in footer_texts:
+        if not raw_text or not raw_text.strip():
+            continue
+
+        prefix = raw_text.split(":", 1)[0].strip()
+        base_key: str | None = None
+        for anchor in footer_anchors:
+            if is_anchor_match(prefix, anchor, threshold=header_match_threshold):
+                base_key = anchor
+                break
+
+        if base_key is None:
+            base_key = f"footer_row_{row_idx}"
+
+        key = base_key
+        if key in notes:
+            suffix = 2
+            while f"{base_key}_{suffix}" in notes:
+                suffix += 1
+            key = f"{base_key}_{suffix}"
+
+        notes[key] = raw_text
+
+    return notes
+
+
 class SymbolicFilter:
     """Executor determinístico da camada simbólica (Etapa 4) guiado pelo perfil JSON (INV-04)."""
 
@@ -498,6 +561,11 @@ class SymbolicFilter:
         self._allowed_columns = frozenset(self._columns_by_name.keys())
 
         layout = profile.get("layout") or {}
+        vision_cfg = layout.get("vision") or {}
+        self._header_match_threshold = float(
+            vision_cfg.get("header_match_threshold", DEFAULT_HEADER_MATCH_THRESHOLD)
+        )
+        self._footer_anchors: list[str] = list(layout.get("footer_anchors") or [])
         self._meta_specs: list[Mapping[str, Any]] = list(
             layout.get("peripheral_metadata") or []
         )
@@ -513,6 +581,14 @@ class SymbolicFilter:
                 allowed_columns=self._allowed_columns,
             )
             self._compiled_rules.append((rule, compiled))
+
+    def resolve_column_alias(self, observed_header: str) -> tuple[str | None, float]:
+        """Resolve um cabeçalho observado contra as colunas do perfil (T4.3)."""
+        return resolve_column_alias(
+            observed_header,
+            self._profile,
+            threshold=self._header_match_threshold,
+        )
 
     def _transform_row_cell(
         self,
@@ -640,6 +716,11 @@ class SymbolicFilter:
             )
 
         deduped_doc_alerts = _dedupe_alerts(doc_alerts)
+        footer_notes = extract_footer_notes(
+            extraction.footer_texts,
+            footer_anchors=self._footer_anchors,
+            header_match_threshold=self._header_match_threshold,
+        )
         flagged_cells = sum(
             1
             for block in blocks_out
@@ -651,6 +732,7 @@ class SymbolicFilter:
         )
         return SymbolicFilterResult(
             blocks=blocks_out,
+            footer_notes=footer_notes,
             alerts=deduped_doc_alerts,
             flagged_cells=flagged_cells,
         )
